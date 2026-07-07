@@ -624,19 +624,11 @@ namespace Poltergeist.UiToolkit.Balances
         private void UpdateDetailActions(string symbol, TokenDataResult token, bool locked, AccountManager accountManager)
         {
             var platform = accountManager.CurrentPlatform;
-            var settings = accountManager.Settings;
-            var devMode = settings?.devMode ?? false;
-            var nexusKind = settings?.nexusKind ?? NexusKind.Main_Net;
 
-            var canSend = false;
-            if (!locked && platform == PlatformKind.Phantasma && Tokens.GetToken(symbol, platform, out var tokenInfo) && !string.IsNullOrEmpty(tokenInfo.Flags) && tokenInfo.IsTransferable())
-            {
-                var allowTransfer = tokenInfo.IsFungible()
-                    || devMode
-                    || nexusKind == NexusKind.Test_Net
-                    || nexusKind == NexusKind.Dev_Net; // NFT transfers enabled on test/dev nets or dev mode; fungible transfers always allowed.
-                canSend = allowTransfer;
-            }
+            // Transfers are allowed on every nexus, and developer mode does not change that. The
+            // conditions are that the chain lets the token be transferred and that this item is not
+            // locked.
+            var canSend = !locked && platform == PlatformKind.Phantasma && Tokens.GetToken(symbol, platform, out var tokenInfo) && !string.IsNullOrEmpty(tokenInfo.Flags) && tokenInfo.IsTransferable();
 
             SetActionButtonState(detailSendButton, canSend);
             detailSendButton.style.display = canSend ? DisplayStyle.Flex : DisplayStyle.None;

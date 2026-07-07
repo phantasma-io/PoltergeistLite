@@ -25,7 +25,8 @@ namespace Poltergeist.Wallet
     }
 
     /// <summary>
-    /// Coordinates password prompt, send progress, transaction submission and confirmation on top of drafts.
+    /// Drives a draft through the steps that send it: the password prompt, the progress display,
+    /// the submission and the confirmation.
     /// </summary>
     public sealed class WalletTransactionOrchestrator
     {
@@ -38,7 +39,7 @@ namespace Poltergeist.Wallet
             _ui = ui ?? throw new ArgumentNullException(nameof(ui));
         }
 
-        // Callback shim for callers that still expose completion through callbacks.
+        // A wrapper for callers that still report completion through a callback.
         public void SendTransactionDraft(WalletTransactionDraft draft, bool refreshBalanceAfterConfirmation, Action<Hash, TransactionResult, string> callback)
         {
             async void ExecuteAsync()
@@ -50,8 +51,9 @@ namespace Poltergeist.Wallet
                 }
                 catch (Exception ex)
                 {
-                    // Nothing above this awaits inside a guard, so a throw here would escape an
-                    // async void and crash the process; report it through the callback instead.
+                    // Nothing above this line awaits inside a guard. An exception thrown here would
+                    // therefore escape an async void method and bring the process down. It is
+                    // reported through the callback instead.
                     Log.WriteWarning($"Transaction send failed: {ex}");
                     callback?.Invoke(Hash.Null, null, ex.Message);
                 }

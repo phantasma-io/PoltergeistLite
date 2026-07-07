@@ -25,8 +25,8 @@ namespace Poltergeist
 {
     public partial class AccountManager
     {
-        // Token fiat prices and the active display currency live in TokenPriceCache; these forward
-        // to it so AccountManager's pricing API stays unchanged.
+        // TokenPriceCache holds the prices in money and the currency now shown. These members pass
+        // the calls on to it, so the pricing API of AccountManager stays as it was.
         private TokenPriceCache _priceCache;
 
         public string CurrentTokenCurrency => _priceCache.CurrentTokenCurrency;
@@ -67,14 +67,16 @@ namespace Poltergeist
             }
         }
 
-        // Lazily fetches a single token by its Carbon id and adds it to the in-memory token list.
-        // Used when Carbon description parsing references a token created after the wallet last
-        // loaded its full token list (e.g. a brand-new marketplace listing currency), so a single
-        // new token does not hard-block the WalletLink signing prompt. Returns true once the token
-        // is available; false leaves the original token mapping error to surface.
+        // Fetches one token by its Carbon id and adds it to the token list in memory.
+        // It is used when a Carbon description names a token that was created after the wallet last
+        // loaded the full list. A new currency on the marketplace is the usual case. One new token
+        // then does not block the WalletLink signing prompt.
+        // Returns true once the token is there. False leaves the original mapping error to be
+        // shown.
         public async Task<bool> TryLoadMissingTokenByCarbonIdAsync(ulong carbonId, CancellationToken cancellationToken)
         {
-            // Another path may have already loaded it (e.g. a concurrent token reinit).
+            // Something else may have loaded it already, for example a token reload running at the
+            // same time.
             lock (Tokens.__lockObj)
             {
                 if (Tokens.TryGetTokenByCarbonId(carbonId, out _))
@@ -102,7 +104,7 @@ namespace Poltergeist
                 return false;
             }
 
-            // Guard against a node returning an unexpected or mismatched token.
+            // Protects against a node that returns a different token than the one asked for.
             if (token == null || string.IsNullOrWhiteSpace(token.CarbonId) ||
                 !ulong.TryParse(token.CarbonId, out var parsed) || parsed != carbonId)
             {
@@ -111,7 +113,8 @@ namespace Poltergeist
 
             lock (Tokens.__lockObj)
             {
-                // Re-check after the await in case the token was added meanwhile, to avoid a duplicate.
+                // Checked again after the await, in case the token was added in the meantime. This
+                // keeps it out of the list twice.
                 if (Tokens.TryGetTokenByCarbonId(carbonId, out _))
                 {
                     return true;
@@ -154,7 +157,8 @@ namespace Poltergeist
             Status = "ok";
             tokensReinitInProgress = false;
 
-            // Token metadata is ready again; refresh prices so fiat values can be shown promptly.
+            // The token data is ready again, so the prices are refreshed and the amounts in money
+            // can be shown right away.
             RefreshTokenPrices();
 
             if (refreshBalancesAfterTokenReload)
@@ -204,7 +208,8 @@ namespace Poltergeist
 
             if (possibleNexusChange)
             {
-                // Network switch: reload token list and ensure balances retry once tokens are back.
+                // The network changed. Load the token list again, and make sure the balances are
+                // read again once the tokens are back.
                 ScheduleBalanceRefreshAfterTokens();
                 TokensReinit();
             }

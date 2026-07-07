@@ -30,8 +30,8 @@ namespace Poltergeist
             return Accounts.Any(account => account.name.Equals(name, StringComparison.OrdinalIgnoreCase));
         }
 
-        // Derive every public chain address this wallet exposes from one WIF, in a single place so
-        // the add and replace paths cannot drift apart.
+        // Derives every public address this wallet shows from one WIF. It is done in one place, so
+        // that adding an account and replacing its key cannot come to differ.
         private static void AssignAddressesFromWif(ref Account account, string wif)
         {
             account.phaAddress = PhantasmaKeys.FromWIF(wif).Address.ToString();
@@ -200,9 +200,9 @@ namespace Poltergeist
                 return null;
             }
 
-            // For the active account the live per-platform state holds the authoritative address
-            // (it can differ from the stored field after an in-session refresh); otherwise read it
-            // straight off the stored account.
+            // For the account in use, the live state of each platform holds the address that
+            // counts. It can differ from the stored field after a refresh during the session. For
+            // any other account the address is read from the stored account.
             if (index == _selectedAccountIndex && _states.TryGetValue(platform, out var state))
             {
                 return state.address;

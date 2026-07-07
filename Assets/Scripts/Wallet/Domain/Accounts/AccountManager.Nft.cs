@@ -477,8 +477,9 @@ namespace Poltergeist
                 if (currentNftsSortMode == (NftSortMode)Settings.nftSortMode && (int)currentNftsSortDirection == Settings.nftSortDirection)
                     return; // Nothing changed, no need to sort again.
 
-                // Some NFT collections can return missing ROM/metadata (or placeholders during progressive loading).
-                // Sorting must stay stable and never throw; use safe fallback keys so items remain visible.
+                // Some collections return items without their data, or with a placeholder while the
+                // rest is still loading. Sorting has to stay stable and must never throw, so the
+                // keys below fall back to safe values and the items stay visible.
                 string GetMintSortKey(string id)
                 {
                     var token = GetNft(normalizedSymbol, id);

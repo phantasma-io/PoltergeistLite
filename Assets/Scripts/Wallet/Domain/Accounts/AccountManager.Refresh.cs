@@ -42,8 +42,10 @@ namespace Poltergeist
                     return;
                 }
 
-                // Avoid refreshing while token list is being rebuilt (e.g., after network change); schedule a retry once tokens are ready.
-                // We need token metadata (decimals, flags) to parse balances safely; when tokens are empty or reinit is running, bail out.
+                // Do not refresh while the token list is being built again, which happens after a
+                // change of network. Ask for another refresh once the tokens are ready.
+                // The token data, which is the decimals and the flags, is needed to read the
+                // balances safely. Stop here when the token list is empty or is being rebuilt.
                 var tokensReady = Tokens.GetTokens().Length > 0;
                 if (!tokensReady || tokensReinitInProgress)
                 {

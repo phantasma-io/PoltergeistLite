@@ -276,8 +276,8 @@ namespace Poltergeist
             ExecuteAsync().Forget(LogTaskException);
         }
 
-        // We use this to detect when account was just loaded
-        // and needs balances/histories to be loaded.
+        // Tells the wallet that an account has just been loaded and that its balances and history
+        // still have to be read.
         public void RequestConfirmation(string transactionHash, int checkCount, Action<TransactionResult, string> callback)
         {
             async Task ExecuteAsync()
@@ -304,7 +304,8 @@ namespace Poltergeist
                             {
                                 if (string.IsNullOrEmpty(txResult.DebugComment) && checkCount <= 6)
                                 {
-                                    // We wait a bit for additional information about failure to become available
+                                    // Waits a moment, because more information about the failure
+                                    // may still arrive.
                                     callback(txResult, "pending");
                                 }
                                 else
@@ -330,8 +331,8 @@ namespace Poltergeist
                                 }
                                 else if (msg.ToUpperInvariant().Contains("PENDING") || msg.ToUpperInvariant().Contains("TRANSACTION NOT FOUND"))
                                 {
-                                    // If tx is PENDING or NOT FOUND, we want to wait till timeout
-                                    // to ensure that no new information about tx will appear.
+                                    // A transaction that is pending or not found is waited for
+                                    // until the timeout, so that no later news about it is missed.
                                     msg = "pending";
                                 }
                                 callback(null, msg);

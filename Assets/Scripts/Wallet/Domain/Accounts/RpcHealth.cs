@@ -23,9 +23,10 @@ using System.Numerics;
 
 namespace Poltergeist
 {
-    // RPC endpoint selection, benchmarking and failover for Phantasma. Pulled out of AccountManager;
-    // it depends on it only through two injected hooks: read/write access to Settings, and a callback
-    // to rebuild the API clients after the RPC URL changes.
+    // Chooses the RPC endpoint for Phantasma, measures how fast the endpoints are, and moves to
+    // another one when the current endpoint fails. It was taken out of AccountManager and depends on
+    // it through two hooks it is given: reading and writing Settings, and a callback that rebuilds
+    // the API clients after the RPC address changes.
     public class RpcHealth
     {
         public bool ReportGetPeersFailure = false;
@@ -168,13 +169,14 @@ namespace Poltergeist
                 }
             }
 
-            // Kick off the async refresh without recursive calls to avoid starving the thread pool.
+            // Starts the refresh without calling itself again, so the thread pool is not used up.
             ExecuteAsync().Forget(ex => Log.WriteWarning(ex.ToString()));
         }
 
         private async Task BenchmarkRpcAsync(string rpcUrl)
         {
-            // Benchmark should include retry delays so slow/flaky endpoints score worse.
+            // The measurement counts the delays of the retries, so that a slow or unreliable
+            // endpoint gets a worse score.
             var startedAt = DateTime.UtcNow;
             var remainingRetries = NetworkRetryPolicy.Retries;
 

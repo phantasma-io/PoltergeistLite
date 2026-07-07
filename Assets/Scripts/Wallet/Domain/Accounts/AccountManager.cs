@@ -38,7 +38,8 @@ namespace Poltergeist
         public bool AccountsAreReadyToBeUsed = false;
 
 
-        // Keep selection unset until the user explicitly opens a wallet to avoid auto-opening arbitrary accounts on startup.
+        // No account is selected until the user opens one. Otherwise the wallet would open some
+        // account by itself at startup.
         private int _selectedAccountIndex = -1;
         public int CurrentIndex => _selectedAccountIndex;
         public Account CurrentAccount => HasSelection ? Accounts[_selectedAccountIndex] : new Account() { };
@@ -57,12 +58,14 @@ namespace Poltergeist
         private Dictionary<PlatformKind, HistoryEntry[]> _history = new Dictionary<PlatformKind, HistoryEntry[]>();
         public Dictionary<PlatformKind, RefreshStatus> _refreshStatus = new Dictionary<PlatformKind, RefreshStatus>();
 
-        // Bumps whenever the selected account changes; guards async responses against stale sessions.
+        // Counts up whenever the selected account changes. An answer that arrives late can then be
+        // recognised as belonging to an account the user has left.
         private readonly object _accountSessionLock = new object();
         private long _accountSessionId;
         private CancellationTokenSource _accountSessionCts = new CancellationTokenSource();
 
-        // Bumps whenever NFT refresh requests change per platform+symbol; guards against stale symbol updates.
+        // Counts up whenever the NFT refresh for one platform and symbol is asked for again. An
+        // update that arrives late for an older request is then recognised and dropped.
         private readonly object _nftSessionLock = new object();
         private readonly Dictionary<(PlatformKind platform, string symbol), long> _nftSessionIds = new();
 
@@ -158,8 +161,9 @@ namespace Poltergeist
             {
                 lock (_refreshStatus)
                 {
-                    // History calls are currently Phantasma-only; using the aggregate state prevents
-                    // UI refresh loops when CurrentPlatform points to another chain (caused stack overflows).
+                    // The history is read for Phantasma alone today. Using the combined state here
+                    // stops the screen from refreshing itself in a loop when CurrentPlatform points
+                    // at another chain. That loop used to end in a stack overflow.
                     foreach (var status in _refreshStatus.Values)
                     {
                         if (status.HistoryRefreshing)
@@ -202,9 +206,9 @@ namespace Poltergeist
             _rpcHealth = new RpcHealth(() => Settings, () => UpdateAPIs());
             Settings = WalletRuntime.GetSettings();
 
-            // Let Carbon description parsing lazily pull in a single token by carbon id when it
-            // references a token created after the last full token-list load, instead of
-            // hard-failing the WalletLink signing prompt.
+            // Lets the Carbon description reader fetch one token by its carbon id. That is needed
+            // when a description names a token created after the last full token list was loaded.
+            // Without it the WalletLink signing prompt would fail outright.
             DescriptionUtils.MissingCarbonTokenLoader = TryLoadMissingTokenByCarbonIdAsync;
 
             Status = "Initializing wallet...";
@@ -218,7 +222,7 @@ namespace Poltergeist
 
             AvailablePlatforms = platforms.ToArray();
 
-            // Ensure UI signal hub is hooked to our events as soon as AccountManager is ready.
+            // Connects the UI signal hub to these events as soon as AccountManager is ready.
             Poltergeist.Wallet.WalletApplicationContext.Instance?.UiSignals?.EnsureSubscribed();
         }
 
@@ -327,7 +331,7 @@ namespace Poltergeist
 
             _selectedAccountIndex = -1;
 
-            // revoke all dapps connected to this account via Phantasma Link
+            // Revokes every dapp connected to this account through Phantasma Link.
             if (_states.ContainsKey(PlatformKind.Phantasma))
             {
                 var link = LinkConnectorHost.Instance.PhantasmaLink;
@@ -338,8 +342,8 @@ namespace Poltergeist
                     link.Revoke(entry.Key, entry.Value);
                 }
 
-                // Revoke v5 Link sessions bound to this account so a logged-out account's
-                // dApp sessions cannot resume.
+                // Revokes the v5 Link sessions of this account, so the dapp sessions of an account
+                // the user logged out of cannot continue.
                 LinkConnectorHost.Instance?.RevokeAccountSessions(state.address);
             }
 
@@ -361,8 +365,8 @@ namespace Poltergeist
 
         public void BlankState()
         {
-            // Drop any cached per-platform state and recreate an empty, anonymous one (no balances,
-            // no flags) for every platform the current account supports, ahead of a fresh load.
+            // Drops the cached state of every platform and puts an empty one in its place, with no
+            // balances and no flags, for every platform this account supports. A fresh load follows.
             _states.Clear();
             foreach (var platform in CurrentAccount.platforms.Split())
             {

@@ -3,13 +3,15 @@ using UnityEngine;
 namespace Poltergeist.Wallet
 {
     /// <summary>
-    /// Formats long opaque strings (addresses, hashes) for display in a consistent way across UI layers.
+    /// Formats long strings that carry no readable meaning, such as addresses and hashes, so that
+    /// every screen shows them the same way.
     /// </summary>
     public static class WalletTextFormatter
     {
         /// <summary>
-        /// Collapses the middle of a long value into an ellipsis, keeping <paramref name="head"/> leading and
-        /// <paramref name="tail"/> trailing characters. Returns the value unchanged when it is already short.
+        /// Replaces the middle of a long value with three dots. It keeps <paramref name="head"/>
+        /// characters at the start and <paramref name="tail"/> at the end. A value that is already
+        /// short is returned as it is.
         /// </summary>
         public static string AbbreviateMiddle(string value, int head = 4, int tail = 4)
         {
@@ -29,9 +31,9 @@ namespace Poltergeist.Wallet
         }
 
         /// <summary>
-        /// Like <see cref="AbbreviateMiddle"/>, but only shortens on small mobile screens; on desktop, where
-        /// there is room, the full value is returned. Use for display strings that should stay full on wide
-        /// screens and shrink to fit narrow ones.
+        /// Does what <see cref="AbbreviateMiddle"/> does, and only on a small mobile screen. On a
+        /// desktop screen there is room, so the whole value is returned. Use it for text that should
+        /// stay whole on a wide screen and shrink on a narrow one.
         /// </summary>
         public static string AbbreviateMiddleForDisplay(string value, int head = 4, int tail = 4)
         {

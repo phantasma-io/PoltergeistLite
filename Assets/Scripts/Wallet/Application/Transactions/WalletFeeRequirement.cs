@@ -5,7 +5,8 @@ using PhantasmaPhoenix.Protocol;
 namespace Poltergeist.Wallet
 {
     /// <summary>
-    /// Ensures fee availability in a UI-agnostic way.
+    /// Checks that the wallet holds enough to pay for a transaction. It knows nothing about the
+    /// screens, so any of them can use it.
     /// </summary>
     public sealed class WalletFeeRequirement
     {
