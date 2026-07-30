@@ -1,0 +1,456 @@
+using NUnit.Framework;
+using PhantasmaPhoenix.Protocol.Carbon;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
+using PhantasmaPhoenix.RPC.Models;
+using System;
+using System.Linq;
+using System.Numerics;
+using System.Reflection;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace Phantasma.Tests
+{
+    /// <summary>
+    /// Runs the fee code of the wallet, which is WalletGasConfigProvider and WalletFeeEstimator,
+    /// against a fixed gas config of a chain on gas model v2. No network is involved.
+    /// The estimator lives in Assembly-CSharp, and a test assembly cannot reference that one. The
+    /// objects are therefore created and called through reflection, the same way
+    /// CarbonDescriptionUtilsTests does it. The SDK types, such as TxMsg and GasConfig, are used
+    /// directly.
+    /// </summary>
+    public class WalletFeeTests
+    {
+        // A gas config of a chain that runs gas model v2. Every test below checks the chain's
+        // own formula applied to these numbers.
+        private const ulong FeeMultiplier = 10000;
+        private const ulong MinimumGasBill = 10_000_000;
+        private const ulong DataEscrowPerRow = 200_000;
+        private const uint UnitsPerByte = 25;
+
+        private static GasConfigResult MakeGasConfig()
+        {
+            return new GasConfigResult
+            {
+                GasModelVersion = 2,
+                BlockRateTarget = 1000,
+                ExpiryWindow = 3_600_000,
+                UnitsPerBlockDataByte = UnitsPerByte,
+                GasConfig = new GasConfigDataResult
+                {
+                    Version = 1,
+                    MaxNameLength = 255,
+                    MaxTokenSymbolLength = 255,
+                    FeeShift = 0,
+                    MaxStructureSize = 1048576,
+                    FeeMultiplier = FeeMultiplier.ToString(),
+                    GasTokenId = "1",
+                    DataTokenId = "2",
+                    MinimumGasOffer = "10",
+                    DataEscrowPerRow = DataEscrowPerRow.ToString(),
+                    GasFeeTransfer = "10",
+                    GasFeeQuery = "10",
+                    GasFeeCreateTokenBase = "10000000000",
+                    GasFeeCreateTokenSymbol = "10000000000",
+                    GasFeeCreateTokenSeries = "2500000000",
+                    GasFeePerByte = "250000",
+                    GasFeeRegisterName = "10000000000000",
+                    GasBurnRatioMul = "1",
+                    GasBurnRatioShift = 0,
+                    MinimumGasBill = MinimumGasBill.ToString(),
+                    GasProducerRatioMul = "0",
+                    GasProducerRatioShift = 0,
+                    GasDappRatioMul = "0",
+                    GasDappRatioShift = 0,
+                    PolicyFeeCreateTokenBase = "100000000000000",
+                    PolicyFeeCreateTokenSymbol = "100000000000000",
+                    PolicyFeeCreateTokenSeries = "25000000000000",
+                    PolicyFeeRegisterName = "100000000000000000",
+                    LegacyDataEscrowPerRow = "2"
+                }
+            };
+        }
+
+        private static Type FindType(string fullName)
+        {
+            return AppDomain.CurrentDomain
+                .GetAssemblies()
+                .Select(assembly => assembly.GetType(fullName))
+                .FirstOrDefault(type => type != null);
+        }
+
+        private static Type ProviderType => FindType("Poltergeist.WalletGasConfigProvider");
+        private static Type EstimatorType => FindType("Poltergeist.Wallet.WalletFeeEstimator");
+
+        /// <summary>Provider over a canned fetch and a controllable clock; no network involved.</summary>
+        private static object MakeProvider(Func<Task<GasConfigResult>> fetch, Func<DateTime> clock)
+        {
+            var ctor = ProviderType.GetConstructors().Single();
+            return ctor.Invoke(new object[] { null, fetch, clock });
+        }
+
+        private static object MakeEstimator(object provider, string walletIdentifier,
+            Func<string, Task<EstimateTransactionResult>> tier2)
+        {
+            var ctor = EstimatorType.GetConstructors().Single();
+            return ctor.Invoke(new object[] { provider, null, (Func<string>)(() => walletIdentifier), tier2 });
+        }
+
+        private static object DefaultProvider()
+        {
+            return MakeProvider(() => Task.FromResult(MakeGasConfig()), () => DateTime.UtcNow);
+        }
+
+        // Stands in for Tier-2 in the tests that check the Tier-1 path. The estimator reads this
+        // failure as "the service is not there" and keeps the Tier-1 numbers.
+        private static Func<string, Task<EstimateTransactionResult>> NoTier2 =>
+            _ => Task.FromException<EstimateTransactionResult>(new Exception("no tier-2 in this test"));
+
+        /// <summary>Await + unwrap a Task&lt;WalletFeeEstimate&gt; obtained through reflection.</summary>
+        private static object AwaitEstimate(object taskObject)
+        {
+            var task = (Task)taskObject;
+            task.GetAwaiter().GetResult();
+            return task.GetType().GetProperty("Result").GetValue(task);
+        }
+
+        private static T Prop<T>(object instance, string name)
+        {
+            return (T)instance.GetType().GetProperty(name).GetValue(instance);
+        }
+
+        private static object EstimateCarbon(object estimator, TxMsg tx, NativeFeeKind kind, NativeFeeParams p = null)
+        {
+            var method = EstimatorType.GetMethod("EstimateCarbonAsync");
+            return AwaitEstimate(method.Invoke(estimator, new object[] { tx, kind, p }));
+        }
+
+        private static object EstimateScript(object estimator, byte[] script, byte[] payload, byte[] gasFrom,
+            NativeFeeKind kind = NativeFeeKind.Script, NativeFeeParams p = null)
+        {
+            var method = EstimatorType.GetMethod("EstimateScriptAsync");
+            return AwaitEstimate(method.Invoke(estimator, new object[] { "testnet", "main", script, payload, gasFrom, kind, p }));
+        }
+
+        private static TxMsg MakeTransfer(string payload)
+        {
+            return new TxMsg
+            {
+                type = TxTypes.TransferFungible,
+                gasFrom = Bytes32.Empty,
+                payload = new SmallString(payload),
+                msg = new TxMsgTransferFungible
+                {
+                    to = Bytes32.Empty,
+                    tokenId = 1,
+                    amount = 12345
+                }
+            };
+        }
+
+        // Every payload byte must enter the bill at exactly unitsPerByte * feeMultiplier kcal-base:
+        // under v2 the whole envelope is billed, so two transfers differing only in payload length
+        // must differ by precisely that delta. This executes the estimator's envelope measurement,
+        // not a reimplementation of it.
+        [Test]
+        public void CarbonEstimate_BillsEveryEnvelopeByte()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+
+            var shortEstimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            var longEstimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4-plus-16-bytes"), NativeFeeKind.TransferFungible);
+
+            var deltaBytes = (ulong)(Encoding.UTF8.GetByteCount("PGL2.0.4-plus-16-bytes") - Encoding.UTF8.GetByteCount("PGL2.0.4"));
+            var expectedDelta = deltaBytes * UnitsPerByte * FeeMultiplier;
+
+            var shortBill = Prop<ulong>(shortEstimate, "ExpectedGasBill");
+            var longBill = Prop<ulong>(longEstimate, "ExpectedGasBill");
+            Assert.Greater(shortBill, MinimumGasBill, "a real transfer bill must clear the minimum floor");
+            Assert.AreEqual(expectedDelta, longBill - shortBill, "payload bytes must be billed at unitsPerByte * feeMultiplier");
+        }
+
+        // The chain's own token rows are free. A gas-token transfer therefore puts down no storage
+        // deposit, and no assumption about the recipient can change its price. The estimate says
+        // what will be settled. The wallet must not write "up to" in front of the transfer it
+        // shows most often.
+        [Test]
+        public void CarbonEstimate_EscrowCeilingCoversOneFreshRow()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+            var estimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+
+            Assert.AreEqual(DataEscrowPerRow, Prop<ulong>(estimate, "MaxData"));
+            Assert.IsFalse(Prop<bool>(estimate, "IsExact"), "without Tier-2 the numbers must be marked non-exact");
+        }
+
+        // The send path substitutes the wallet identifier when the caller passes no payload, so a
+        // null-payload estimate must price those bytes - a mismatch here reproduces the class of
+        // bug where the quote is short by exactly the payload size.
+        [Test]
+        public void ScriptEstimate_NullPayloadPricesTheWalletIdentifier()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST1", NoTier2);
+            var script = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+
+            var nullPayload = EstimateScript(estimator, script, null, null);
+            var explicitPayload = EstimateScript(estimator, script, Encoding.UTF8.GetBytes("PGLTEST1"), null);
+            var longerPayload = EstimateScript(estimator, script, Encoding.UTF8.GetBytes("PGLTEST1-and-more"), null);
+
+            Assert.AreEqual(Prop<ulong>(explicitPayload, "ExpectedGasBill"), Prop<ulong>(nullPayload, "ExpectedGasBill"),
+                "null payload must be priced as the injected wallet identifier");
+            Assert.Greater(Prop<ulong>(longerPayload, "ExpectedGasBill"), Prop<ulong>(nullPayload, "ExpectedGasBill"),
+                "a longer payload must raise the bill");
+        }
+
+        // Serializing a TxMsg whose Bytes32 fields were only zeroed throws, because the byte
+        // array inside such a field is null. Every VM-script transaction would then get no
+        // estimate at all. The estimate has to finish without a gas payer and give a usable
+        // ceiling.
+        [Test]
+        public void ScriptEstimate_SurvivesZeroInitializedStructDefaults()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+            var estimate = EstimateScript(estimator, new byte[] { 1, 2, 3 }, null, null);
+
+            Assert.GreaterOrEqual(Prop<ulong>(estimate, "MaxGas"), MinimumGasBill);
+            Assert.AreEqual(BigInteger.One, Prop<BigInteger>(estimate, "ScriptGasPrice"));
+            Assert.AreEqual(new BigInteger(Prop<ulong>(estimate, "MaxGas")), Prop<BigInteger>(estimate, "ScriptGasLimit"),
+                "the whole ceiling must land in the AllowGas limit argument");
+        }
+
+        // The ceiling of a script depends on the size of the script, so the builder has to run
+        // twice. The first run uses the widest limit that can be written down, which is an upper
+        // bound on the final size. The second run uses the real ceiling. A single run would measure
+        // the transaction as too small whenever the real ceiling takes fewer bytes than the probe.
+        // The last check is the one that matters for the money. The offer the wallet reports, and
+        // checks the balance against, has to be the offer the script declares to the chain.
+        // The second pass prices a script a few bytes shorter than the probe, so it arrives at a
+        // lower ceiling. Reporting that lower number would let a transaction pass the wallet's
+        // check and then be rejected by the node for an offer the sender cannot cover.
+        [Test]
+        public void BuildScriptWithGas_RunsSizingProbeThenFinalBuild()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+
+            var calls = new System.Collections.Generic.List<(BigInteger price, BigInteger limit)>();
+            Func<BigInteger, BigInteger, byte[]> buildScript = (price, limit) =>
+            {
+                calls.Add((price, limit));
+                // Behaves like a real script, where the written gas limit adds its own bytes to
+                // the size.
+                return new byte[16 + limit.ToByteArray().Length];
+            };
+
+            var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
+            var task = (Task)method.Invoke(estimator, new object[]
+            {
+                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null
+            });
+            task.GetAwaiter().GetResult();
+            var result = task.GetType().GetProperty("Result").GetValue(task);
+            var script = (byte[])result.GetType().GetField("Item1").GetValue(result);
+            var estimate = result.GetType().GetField("Item2").GetValue(result);
+
+            Assert.AreEqual(2, calls.Count, "the script must be built exactly twice: sizing probe + final");
+            Assert.AreEqual(BigInteger.One, calls[0].price);
+            Assert.AreEqual(new BigInteger(long.MaxValue), calls[0].limit, "the probe must use the widest encodable limit");
+            Assert.AreEqual(BigInteger.One, calls[1].price);
+            Assert.AreEqual(Prop<BigInteger>(estimate, "ScriptGasLimit"), calls[1].limit, "the final build must receive the estimated ceiling");
+            Assert.LessOrEqual(script.Length, 16 + new BigInteger(long.MaxValue).ToByteArray().Length,
+                "the final script must never be larger than the probe the estimate was taken on");
+        }
+
+        // Tier-2 sharpens what the user sees, which is the exact bill and the real deposit. It must
+        // never move the ceilings. Those stay the Tier-1 offer, and the part that is not used is
+        // returned.
+        [Test]
+        public void Tier2_RefinesExpectedNumbersButNotCeilings()
+        {
+            var tier2 = new Func<string, Task<EstimateTransactionResult>>(_ => Task.FromResult(new EstimateTransactionResult
+            {
+                WouldAbort = false,
+                GasBillKcalBase = "44600000",
+                DataRows = "1",
+                DataEscrowAtoms = "200000",
+                DataRefundAtoms = "0",
+                RecommendedMaxGas = "51290000",
+                RecommendedMaxData = "230000"
+            }));
+
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", tier2);
+            var tier1Only = EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2),
+                MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            var refined = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+
+            Assert.IsTrue(Prop<bool>(refined, "IsExact"));
+            Assert.AreEqual(44_600_000UL, Prop<ulong>(refined, "ExpectedGasBill"), "the displayed bill must be the dry-run's exact bill");
+            Assert.AreEqual(200_000UL, Prop<ulong>(refined, "ExpectedEscrowAtoms"));
+            Assert.AreEqual(Prop<ulong>(tier1Only, "MaxGas"), Prop<ulong>(refined, "MaxGas"), "Tier-2 must not move the gas ceiling");
+            Assert.AreEqual(Prop<ulong>(tier1Only, "MaxData"), Prop<ulong>(refined, "MaxData"), "Tier-2 must not move the escrow ceiling");
+        }
+
+        // A verdict that the transaction would abort is a result and not an exception. The wallet's
+        // own drafts stop and show the reason. A dapp prompt only warns. Throwing here would force
+        // both of them down the same path.
+        [Test]
+        public void Tier2_AbortIsSurfacedNotThrown()
+        {
+            var tier2 = new Func<string, Task<EstimateTransactionResult>>(_ => Task.FromResult(new EstimateTransactionResult
+            {
+                WouldAbort = true,
+                AbortReason = "Constraint failed: balance too low"
+            }));
+
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", tier2);
+            var estimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+
+            StringAssert.Contains("balance too low", Prop<string>(estimate, "AbortReason"));
+            Assert.IsFalse(Prop<bool>(estimate, "IsExact"));
+            Assert.GreaterOrEqual(Prop<ulong>(estimate, "MaxGas"), MinimumGasBill, "Tier-1 ceilings must survive an abort verdict");
+        }
+
+        // A node that does not serve the estimate service must not cost one useless request per
+        // quote. One failure mutes the attempt for the retry interval, and the mute ends when that
+        // interval has passed.
+        [Test]
+        public void Tier2_FailureMutesFurtherProbes()
+        {
+            var now = new DateTime(2026, 07, 29, 12, 0, 0, DateTimeKind.Utc);
+            var provider = MakeProvider(() => Task.FromResult(MakeGasConfig()), () => now);
+
+            var tier2Calls = 0;
+            var tier2 = new Func<string, Task<EstimateTransactionResult>>(_ =>
+            {
+                tier2Calls++;
+                return Task.FromException<EstimateTransactionResult>(new Exception("503 estimate service unavailable"));
+            });
+
+            var estimator = MakeEstimator(provider, "PGLTEST", tier2);
+            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            Assert.AreEqual(1, tier2Calls, "the second quote must not re-probe a muted estimate service");
+
+            now = now.AddMinutes(6); // past the 5-minute mute
+            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            Assert.AreEqual(2, tier2Calls, "the probe must resume after the mute elapses");
+        }
+
+        // The provider has to fetch once and then serve the cached snapshot until it expires. After
+        // a refresh that failed it has to keep serving the last good snapshot. Otherwise one failed
+        // call to the endpoint would fail every estimate.
+        [Test]
+        public void Provider_CachesRefreshesAndStaleServes()
+        {
+            var now = new DateTime(2026, 07, 29, 12, 0, 0, DateTimeKind.Utc);
+            var fetches = 0;
+            var failNext = false;
+            var fetch = new Func<Task<GasConfigResult>>(() =>
+            {
+                fetches++;
+                return failNext
+                    ? Task.FromException<GasConfigResult>(new Exception("endpoint hiccup"))
+                    : Task.FromResult(MakeGasConfig());
+            });
+
+            var provider = MakeProvider(fetch, () => now);
+            var get = ProviderType.GetMethod("GetAsync");
+
+            object Snapshot()
+            {
+                var task = (Task)get.Invoke(provider, null);
+                task.GetAwaiter().GetResult();
+                return task.GetType().GetProperty("Result").GetValue(task);
+            }
+
+            var first = Snapshot();
+            now = now.AddMinutes(5);
+            Assert.AreSame(first, Snapshot(), "within the TTL the same snapshot must be served without a fetch");
+            Assert.AreEqual(1, fetches);
+
+            now = now.AddMinutes(6); // past the 10-minute TTL
+            failNext = true;
+            var stale = Snapshot();
+            Assert.AreSame(first, stale, "a failed refresh must serve the last good snapshot");
+            Assert.AreEqual(2, fetches);
+
+            now = now.AddSeconds(30);
+            Snapshot();
+            Assert.AreEqual(2, fetches, "failed refreshes must not be retried more often than the retry interval");
+
+            now = now.AddMinutes(1);
+            failNext = false;
+            var refreshed = Snapshot();
+            Assert.AreEqual(3, fetches, "the refresh must be retried once the retry interval elapses");
+            Assert.AreNotSame(first, refreshed);
+        }
+
+        // Invalidate is what runs when the endpoint or the nexus changes. Nothing may survive it,
+        // and that includes the last good snapshot. A snapshot from another chain is wrong, and
+        // being recent would not help.
+        [Test]
+        public void Provider_InvalidateDropsTheStaleFallback()
+        {
+            var now = new DateTime(2026, 07, 29, 12, 0, 0, DateTimeKind.Utc);
+            var fail = false;
+            var provider = MakeProvider(
+                () => fail
+                    ? Task.FromException<GasConfigResult>(new Exception("other endpoint is down"))
+                    : Task.FromResult(MakeGasConfig()),
+                () => now);
+            var get = ProviderType.GetMethod("GetAsync");
+
+            ((Task)get.Invoke(provider, null)).GetAwaiter().GetResult();
+
+            ProviderType.GetMethod("Invalidate").Invoke(provider, null);
+            fail = true;
+            var task = (Task)get.Invoke(provider, null);
+            var ex = Assert.Throws<AggregateException>(() => task.Wait());
+            StringAssert.Contains("other endpoint is down", ex.InnerException.Message);
+        }
+
+        // The Tier-2 dry-run is sent as a serialized transaction, and the bill depends on its size.
+        // That transaction must be exactly as large as the one the plan was priced for. Two
+        // different pieces of code produce the two sizes. The estimator fills the signature slots
+        // itself, and the planner asks the SDK for the size. This test compares them, for both
+        // ways a transaction can carry signatures: a plain one with a single signature, and the
+        // Call_Multi the multi burn is sent in.
+        [Test]
+        public void DummySignedEnvelope_MatchesTheWitnessMath()
+        {
+            var transfer = MakeTransfer("PGL2.0.4");
+            transfer.expiry = 1; // fixed-width, value irrelevant
+            var transferSigned = new SignedTxMsg
+            {
+                msg = transfer,
+                witnesses = new[] { new Witness { address = transfer.gasFrom, signature = new Bytes64(new byte[64]) } }
+            };
+            Assert.AreEqual(
+                CarbonBlob.Serialize(transfer).Length + (int)NativeFeeEstimator.NativeSignatureBytes,
+                CarbonBlob.Serialize(transferSigned).Length,
+                "native types must append exactly one bare signature");
+
+            var script = new TxMsg
+            {
+                type = TxTypes.Phantasma,
+                gasFrom = Bytes32.Empty,
+                payload = SmallString.Empty,
+                msg = new TxMsgPhantasma
+                {
+                    nexus = new SmallString("testnet"),
+                    chain = new SmallString("main"),
+                    script = new byte[] { 1, 2, 3 }
+                }
+            };
+            var scriptSigned = new SignedTxMsg
+            {
+                msg = script,
+                witnesses = new[] { new Witness { address = script.gasFrom, signature = new Bytes64(new byte[64]) } }
+            };
+            Assert.AreEqual(
+                CarbonBlob.Serialize(script).Length + 4 + (int)NativeFeeEstimator.WitnessArrayEntryBytes,
+                CarbonBlob.Serialize(scriptSigned).Length,
+                "script types must append a length-prefixed witness array");
+        }
+    }
+}

@@ -34,6 +34,12 @@ namespace Poltergeist
 
         public Settings Settings { get; private set; }
 
+        /// <summary>Chain fee parameters, cached per RPC endpoint; every estimate reads them from here.</summary>
+        public WalletGasConfigProvider GasConfigProvider { get; private set; }
+
+        /// <summary>The single fee estimator every transaction builder prices through.</summary>
+        public WalletFeeEstimator FeeEstimator { get; private set; }
+
         public List<Account> Accounts { get; private set; }
         public bool AccountsAreReadyToBeUsed = false;
 
@@ -203,6 +209,10 @@ namespace Poltergeist
             Instance = this;
             _hiddenWallets = new HiddenWalletStore(() => Accounts);
             _priceCache = new TokenPriceCache(() => Settings.currency, () => { if (HasSelection) RefreshBalances(false); });
+            // Built before RpcHealth. UpdateAPIs clears the cached gas config, and RpcHealth is
+            // what calls UpdateAPIs when it moves to another endpoint.
+            GasConfigProvider = new WalletGasConfigProvider(() => phantasmaApi);
+            FeeEstimator = new WalletFeeEstimator(GasConfigProvider, () => phantasmaApi, () => WalletIdentifier);
             _rpcHealth = new RpcHealth(() => Settings, () => UpdateAPIs());
             Settings = WalletRuntime.GetSettings();
 

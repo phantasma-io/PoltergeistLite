@@ -206,6 +206,11 @@ namespace Poltergeist
             Log.Write("reinit APIs => " + Settings.phantasmaRPCURL);
             phantasmaApi = new PhantasmaAPI(Settings.phantasmaRPCURL);
 
+            // Gas prices differ from one nexus to another, and the endpoint has just changed. The
+            // cached config therefore no longer describes the chain the next transactions are built
+            // for.
+            GasConfigProvider.Invalidate();
+
             if (possibleNexusChange)
             {
                 // The network changed. Load the token list again, and make sure the balances are

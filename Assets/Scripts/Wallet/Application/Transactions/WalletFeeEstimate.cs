@@ -1,0 +1,133 @@
+using System;
+using System.Numerics;
+
+namespace Poltergeist.Wallet
+{
+    /// <summary>
+    /// Gas and storage numbers for one transaction, in the units the chain settles in.
+    /// </summary>
+    /// <remarks>
+    /// Gas amounts are in kcal-base, and 1 KCAL is 1e10 of them. Storage amounts are in atoms of
+    /// the data token, which is SOUL, and 1 SOUL is 1e8 of them. A ceiling sits above the bill only where the plan had to assume
+    /// something about the chain. The chain returns whatever the settled bill does not use, so an
+    /// offer above the bill costs nothing. It only locks that part of the balance for one block.
+    /// An offer below the bill aborts the transaction, and the chain still bills the whole offer.
+    /// Ceilings always come from Tier-1. When the node's Tier-2 dry-run was reachable, it sharpens
+    /// the expected numbers (<see cref="IsExact"/>) and never the ceilings.
+    /// </remarks>
+    public sealed class WalletFeeEstimate
+    {
+        /// <summary>Gas ceiling offered to the chain.</summary>
+        /// <remarks>
+        /// A Carbon transaction carries it in <c>TxMsg.maxGas</c>. A script transaction states it
+        /// as the price times the limit in its <c>AllowGas</c> call, and the node works out the
+        /// same field from those two numbers.
+        /// </remarks>
+        public ulong MaxGas { get; }
+
+        /// <summary>Storage-escrow ceiling offered to the chain, in data-token atoms.</summary>
+        /// <remarks>
+        /// This means something only for a Carbon transaction. A script transaction sets no
+        /// storage ceiling of its own, because the node leaves that field unlimited when it
+        /// converts the transaction.
+        /// </remarks>
+        public ulong MaxData { get; }
+
+        /// <summary>The bill the chain is expected to settle, in kcal-base.</summary>
+        /// <remarks>
+        /// This is the number to show the user. <see cref="MaxGas"/> is an offer and not a cost.
+        /// Showing it as the fee would overstate what the transaction takes.
+        /// Without Tier-2 the value of a script is an upper bound. Show it with "up to" in front.
+        /// </remarks>
+        public ulong ExpectedGasBill { get; }
+
+        /// <summary>Refundable storage deposit the transaction is expected to escrow, in data-token atoms.</summary>
+        /// <remarks>
+        /// Tier-1 can only give an upper bound. It assumes the largest number of new rows, and the
+        /// value then equals <see cref="MaxData"/>. The Tier-2 dry-run knows how many rows the
+        /// transaction really creates against the chain as it is now.
+        /// </remarks>
+        public ulong ExpectedEscrowAtoms { get; }
+
+        /// <summary>Storage deposit the transaction returns by deleting or shrinking rows, in data-token atoms.</summary>
+        /// <remarks>Known only from the Tier-2 dry-run; zero otherwise.</remarks>
+        public ulong ExpectedRefundAtoms { get; }
+
+        /// <summary>
+        /// True when the expected numbers say what the chain will settle. False when they are an
+        /// upper bound and the real cost can come out below them. The screen writes "up to" in
+        /// front of a bound.
+        /// </summary>
+        public bool IsExact { get; }
+
+        /// <summary>
+        /// Set when the Tier-2 dry-run says the transaction would not go through as submitted.
+        /// Null otherwise.
+        /// It is returned instead of thrown, because the right answer differs by caller. The
+        /// wallet's own drafts stop and show it. A dapp transaction only gets a warning, because a
+        /// dapp may be relying on state that changes before the transaction is included.
+        /// </summary>
+        public string AbortReason { get; }
+
+        private WalletFeeEstimate(ulong maxGas, ulong maxData, ulong expectedGasBill,
+            ulong expectedEscrowAtoms, ulong expectedRefundAtoms, bool isExact, string abortReason)
+        {
+            MaxGas = maxGas;
+            MaxData = maxData;
+            ExpectedGasBill = expectedGasBill;
+            ExpectedEscrowAtoms = expectedEscrowAtoms;
+            ExpectedRefundAtoms = expectedRefundAtoms;
+            IsExact = isExact;
+            AbortReason = abortReason;
+        }
+
+        /// <summary>Estimate from the Tier-1 calculator alone.</summary>
+        public static WalletFeeEstimate FromTier1(ulong maxGas, ulong maxData, ulong expectedGasBill)
+        {
+            return new WalletFeeEstimate(maxGas, maxData, expectedGasBill, maxData, 0, isExact: false, abortReason: null);
+        }
+
+        /// <summary>Returns the same ceilings with the exact numbers of a Tier-2 dry-run.</summary>
+        public WalletFeeEstimate WithExact(ulong gasBill, ulong escrowAtoms, ulong refundAtoms)
+        {
+            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, escrowAtoms, refundAtoms, isExact: true, abortReason: null);
+        }
+
+        /// <summary>Tier-1 numbers annotated with a Tier-2 abort verdict.</summary>
+        public WalletFeeEstimate WithAbort(string reason)
+        {
+            return new WalletFeeEstimate(MaxGas, MaxData, ExpectedGasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false,
+                abortReason: string.IsNullOrEmpty(reason) ? "The transaction would fail on-chain." : reason);
+        }
+
+        /// <summary>
+        /// The expected bill as a KCAL amount, for display and for balance pre-checks.
+        /// </summary>
+        /// <remarks>
+        /// KCAL has 10 decimals, and one kcal-base is 1e-10 KCAL. So kcal-base is exactly the
+        /// smallest unit of the token. This only widens the number, and no conversion of decimals
+        /// belongs here.
+        /// </remarks>
+        public BigInteger ExpectedGasBillAmount => ExpectedGasBill;
+
+        /// <summary>The gas offer as a KCAL amount; what the payer must hold liquid for admission.</summary>
+        public BigInteger MaxGasAmount => MaxGas;
+
+        /// <summary>The escrow ceiling as a SOUL-atom amount; the payer must hold it liquid too.</summary>
+        public BigInteger MaxDataAmount => MaxData;
+
+        /// <summary>Price argument for a script transaction's <c>AllowGas</c> call.</summary>
+        /// <remarks>
+        /// The chain only ever checks the product of the two. It rejects a script whose
+        /// <c>price * limit</c> does not equal the maxGas of the transaction. The RPC layer then
+        /// rebuilds the gas event as price 1 over the whole maxGas, however the script split them.
+        /// The split therefore carries no information, and reporting the whole ceiling as the
+        /// limit matches what the chain itself will say the transaction offered.
+        /// </remarks>
+        public BigInteger ScriptGasPrice => BigInteger.One;
+
+        /// <summary>Limit argument for a script transaction's <c>AllowGas</c> call.</summary>
+        /// <remarks>See <see cref="ScriptGasPrice"/> for why the ceiling lands entirely here.</remarks>
+        public BigInteger ScriptGasLimit => MaxGas;
+    }
+}
