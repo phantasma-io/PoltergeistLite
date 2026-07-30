@@ -10,6 +10,7 @@ using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 using PhantasmaPhoenix.RPC.Models;
 using PhantasmaPhoenix.Unity.Core;
 using PhantasmaPhoenix.Unity.Core.Logging;
+using PhantasmaPhoenix.VM;
 
 namespace Poltergeist.Wallet
 {
@@ -445,6 +446,198 @@ namespace Poltergeist.Wallet
         private static ulong ParseU64OrZero(string value)
         {
             return ulong.TryParse(value, out var parsed) ? parsed : 0;
+        }
+
+        /// <summary>
+        /// Quotes a Carbon transaction a dapp sent. The dapp's own ceilings are never changed. This
+        /// only produces the numbers shown on the prompt that asks the user to allow it.
+        /// </summary>
+        /// <remarks>
+        /// A message whose operation the planner knows is priced with that operation. Pricing one
+        /// as a plain script sets its policy fee to zero, so a call that carries such a fee would
+        /// be quoted far below what the chain settles.
+        /// A Call, a Trade or a script cannot be priced here at all, because the wallet cannot see
+        /// what someone else's code does. Their quote is the ceiling the transaction itself
+        /// declares, shown with "up to" in front, until the Tier-2 dry-run sharpens it.
+        /// </remarks>
+        public async Task<WalletFeeEstimate> EstimateDappCarbonAsync(TxMsg tx)
+        {
+            var snapshot = await RequireGasConfigAsync();
+
+            WalletFeeEstimate quote;
+            if (TryMapNativeKind(tx, out var kind, out var parameters))
+            {
+                parameters.EnvelopeBytes = EnvelopeBytesFor(tx.type, CarbonBlob.Serialize(tx).Length);
+                var tier1 = NativeFeeEstimator.EstimateNativeFee(kind, snapshot.Config, parameters);
+                // The bill prediction is Tier-1's, but the ceilings reported (and pre-checked
+                // against balances) are the dapp's own - those are what the chain will enforce.
+                quote = WalletFeeEstimate.FromDeclaredCeilings(tx.maxGas, tx.maxData)
+                    .WithExpectedBill(tier1.ExpectedGasBill);
+            }
+            else
+            {
+                quote = WalletFeeEstimate.FromDeclaredCeilings(tx.maxGas, tx.maxData);
+            }
+
+            // Runs the dry-run on the transaction exactly as the dapp built it, with its own
+            // ceilings and its own expiry.
+            return await RefineWithTier2Async(quote, tx, snapshot);
+        }
+
+        /// <summary>
+        /// Prices a message a dapp sent, against the cached chain config. Returns false when the
+        /// planner refuses the message. The transaction's own declared ceilings are then the only
+        /// numbers the wallet has.
+        /// </summary>
+        /// <param name="gasFromPublicKey">Public key of the account that will sign (enables the Tier-2 dry-run).</param>
+        public async Task<WalletFeeEstimate> EstimateDappScriptAsync(string nexus, string chain, byte[] script, byte[] payload, byte[] gasFromPublicKey)
+        {
+            if (script == null)
+            {
+                throw new ArgumentNullException(nameof(script));
+            }
+
+            var snapshot = await RequireGasConfigAsync();
+            if (!TryReadScriptGasCeiling(script, out var declaredMaxGas))
+            {
+                return null;
+            }
+
+            // A script transaction sets no storage ceiling of its own, because the node converts
+            // it with maxData left unlimited. The declared bound therefore covers gas alone.
+            var quote = WalletFeeEstimate.FromDeclaredCeilings(declaredMaxGas, 0);
+            if (gasFromPublicKey == null)
+            {
+                return quote;
+            }
+
+            var probe = BuildConvertedScriptTx(nexus, chain, script, gasFromPublicKey);
+            probe.maxGas = declaredMaxGas;
+            probe.maxData = ulong.MaxValue;
+            probe.expiry = EstimateExpiryMs(snapshot);
+            probe.payload = PayloadForWire(ResolvePayload(payload));
+            return await RefineWithTier2Async(quote, probe, snapshot);
+        }
+
+        /// <summary>
+        /// Maps a typed native Carbon message to its fee kind and per-operation inputs. False for
+        /// the shapes whose cost depends on foreign code (Call, Call_Multi, Trade, scripts).
+        /// </summary>
+        private static bool TryMapNativeKind(in TxMsg tx, out NativeFeeKind kind, out NativeFeeParams parameters)
+        {
+            switch (tx.type)
+            {
+                case TxTypes.TransferFungible:
+                case TxTypes.TransferFungible_GasPayer:
+                    kind = NativeFeeKind.TransferFungible;
+                    parameters = new NativeFeeParams();
+                    return true;
+                case TxTypes.TransferNonFungible_Single:
+                case TxTypes.TransferNonFungible_Single_GasPayer:
+                    kind = NativeFeeKind.TransferNonFungible;
+                    parameters = new NativeFeeParams();
+                    return true;
+                case TxTypes.TransferNonFungible_Multi:
+                    kind = NativeFeeKind.TransferNonFungible;
+                    parameters = new NativeFeeParams { Count = (uint)Math.Max(1, ((TxMsgTransferNonFungible_Multi)tx.msg).instanceIds?.Length ?? 1) };
+                    return true;
+                case TxTypes.TransferNonFungible_Multi_GasPayer:
+                    kind = NativeFeeKind.TransferNonFungible;
+                    parameters = new NativeFeeParams { Count = (uint)Math.Max(1, ((TxMsgTransferNonFungible_Multi_GasPayer)tx.msg).instanceIds?.Length ?? 1) };
+                    return true;
+                case TxTypes.MintFungible:
+                    kind = NativeFeeKind.MintFungible;
+                    parameters = new NativeFeeParams();
+                    return true;
+                case TxTypes.MintNonFungible:
+                    kind = NativeFeeKind.MintNonFungible;
+                    parameters = new NativeFeeParams();
+                    return true;
+                case TxTypes.BurnFungible:
+                case TxTypes.BurnFungible_GasPayer:
+                    kind = NativeFeeKind.BurnFungible;
+                    parameters = new NativeFeeParams();
+                    return true;
+                case TxTypes.BurnNonFungible:
+                case TxTypes.BurnNonFungible_GasPayer:
+                    kind = NativeFeeKind.BurnNonFungible;
+                    parameters = new NativeFeeParams();
+                    return true;
+                default:
+                    kind = default;
+                    parameters = null;
+                    return false;
+            }
+        }
+
+        /// <summary>
+        /// Reads the gas ceiling a script declares through its AllowGas call: the node derives
+        /// maxGas = price * limit from exactly that call while converting the transaction.
+        /// </summary>
+        private static bool TryReadScriptGasCeiling(byte[] script, out ulong maxGas)
+        {
+            maxGas = 0;
+            try
+            {
+                var calls = DisasmUtils.ExtractMethodCalls(script, DisasmUtils.GetDefaultDisasmTable());
+                foreach (var call in calls)
+                {
+                    if (!"gas".Equals(call.ContractName, StringComparison.OrdinalIgnoreCase) ||
+                        !"AllowGas".Equals(call.MethodName, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+
+                    var price = call.Arguments[2].AsNumber();
+                    var limit = call.Arguments[3].AsNumber();
+                    var product = price * limit;
+                    if (product < 0 || product > ulong.MaxValue)
+                    {
+                        return false;
+                    }
+
+                    maxGas = (ulong)product;
+                    return true;
+                }
+
+                return false;
+            }
+            catch (Exception ex)
+            {
+                // A script from someone else can contain calls this table does not know. That
+                // limits what the wallet can quote. It is not an error worth failing the prompt
+                // over.
+                Log.Write($"Cannot read the AllowGas ceiling of a dapp script: {ex.Message}");
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Returns the inputs for a script that repeats one token operation, such as a transfer or
+        /// a burn of several NFTs. The SDK's Script kind gives a flat allowance, and that allowance
+        /// was sized for scripts that do one thing. A script that repeats an operation has to raise
+        /// it. Otherwise the ceiling comes out too low and the chain aborts the transaction.
+        /// </summary>
+        /// <remarks>
+        /// Each operation after the first adds a fixed number of units for its own work and the
+        /// two token events it writes. A script has no closed-form price, so this allowance is the
+        /// only thing that keeps the offer of a batch above its bill. Budgeting too much only
+        /// raises the offer, and the extra is refunded.
+        /// <paramref name="storageQuanta"/> is how much new storage the script writes. The chain
+        /// measures storage in blocks of 1024 bytes, which it calls quanta, and a small row takes
+        /// one block. The caller has to state the number, because the flat budget cannot see what
+        /// the script does. The chain bills it as part of the block data. A script transaction sets
+        /// no storage ceiling of its own. The rows it writes are still billed. The SDK budgets 4
+        /// blocks when nobody states a number.
+        /// </remarks>
+        public static NativeFeeParams ForScriptOperations(int operationCount, long freshRows)
+        {
+            var extraOperations = Math.Max(0, operationCount - 1);
+            return new NativeFeeParams
+            {
+                FreshRows = freshRows,
+                ScriptUnitsAllowance = 5000UL + 3000UL * (ulong)extraOperations
+            };
         }
 
         /// <summary>

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 using PhantasmaPhoenix.Cryptography;
 using PhantasmaPhoenix.Core;
 using PhantasmaPhoenix.Protocol;
@@ -132,7 +133,7 @@ namespace Poltergeist.Wallet
             return ValidationResult<string>.Ok(message, message);
         }
 
-        public WalletTransactionDraftResult BuildStakeDraft(BigInteger requestedAmount)
+        public async Task<WalletTransactionDraftResult> BuildStakeDraftAsync(BigInteger requestedAmount)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -179,17 +180,25 @@ namespace Poltergeist.Wallet
             var address = Address.Parse(state.address);
             var decimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
 
-            var sb = new ScriptBuilder();
-            sb.AllowGas(address, Address.Null, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
-            sb.CallContract("stake", "Stake", address, amount);
-            sb.SpendGas(address);
-            var script = sb.EndScript();
+            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                accountManager.Settings.nexusName,
+                DomainSettings.RootChainName,
+                null,
+                address.GetPublicKey(),
+                (gasPrice, gasLimit) =>
+                {
+                    var sb = new ScriptBuilder();
+                    sb.AllowGas(address, Address.Null, gasPrice, gasLimit);
+                    sb.CallContract("stake", "Stake", address, amount);
+                    sb.SpendGas(address);
+                    return sb.EndScript();
+                });
 
-            var plan = WalletTransactionDraft.ForSingleScript($"Stake {WalletAmountFormatter.Format(amount, decimals, accountManager.Settings.balanceDisplayPrecision)} SOUL", script, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit, ProofOfWork.None);
+            var plan = WalletTransactionDraft.ForSingleScript($"Stake {WalletAmountFormatter.Format(amount, decimals, accountManager.Settings.balanceDisplayPrecision)} SOUL", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, amount);
         }
 
-        public WalletTransactionDraftResult BuildUnstakeDraft(BigInteger amount)
+        public async Task<WalletTransactionDraftResult> BuildUnstakeDraftAsync(BigInteger amount)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -211,17 +220,25 @@ namespace Poltergeist.Wallet
             var decimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
             var address = Address.Parse(state.address);
 
-            var sb = new ScriptBuilder();
-            sb.AllowGas(address, Address.Null, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
-            sb.CallContract("stake", "Unstake", address, amount);
-            sb.SpendGas(address);
-            var script = sb.EndScript();
+            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                accountManager.Settings.nexusName,
+                DomainSettings.RootChainName,
+                null,
+                address.GetPublicKey(),
+                (gasPrice, gasLimit) =>
+                {
+                    var sb = new ScriptBuilder();
+                    sb.AllowGas(address, Address.Null, gasPrice, gasLimit);
+                    sb.CallContract("stake", "Unstake", address, amount);
+                    sb.SpendGas(address);
+                    return sb.EndScript();
+                });
 
-            var plan = WalletTransactionDraft.ForSingleScript($"Unstake {WalletAmountFormatter.Format(amount, decimals, accountManager.Settings.balanceDisplayPrecision)} SOUL", script, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit, ProofOfWork.None);
+            var plan = WalletTransactionDraft.ForSingleScript($"Unstake {WalletAmountFormatter.Format(amount, decimals, accountManager.Settings.balanceDisplayPrecision)} SOUL", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, amount);
         }
 
-        public WalletTransactionDraftResult BuildClaimKcalDraft(BigInteger claimableAmount)
+        public async Task<WalletTransactionDraftResult> BuildClaimKcalDraftAsync(BigInteger claimableAmount)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -241,19 +258,26 @@ namespace Poltergeist.Wallet
             }
 
             var address = Address.Parse(state.address);
-            var sb = new ScriptBuilder();
+            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                accountManager.Settings.nexusName,
+                DomainSettings.RootChainName,
+                null,
+                address.GetPublicKey(),
+                (gasPrice, gasLimit) =>
+                {
+                    var sb = new ScriptBuilder();
+                    sb.AllowGas(address, Address.Null, gasPrice, gasLimit);
+                    sb.CallContract("stake", "Claim", address, address);
+                    sb.SpendGas(address);
+                    return sb.EndScript();
+                });
 
-            sb.AllowGas(address, Address.Null, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
-            sb.CallContract("stake", "Claim", address, address);
-            sb.SpendGas(address);
-
-            var script = sb.EndScript();
             var decimals = Tokens.GetTokenDecimals("KCAL", accountManager.CurrentPlatform);
-            var plan = WalletTransactionDraft.ForSingleScript($"Claim {WalletAmountFormatter.Format(claimableAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {DomainSettings.FuelTokenSymbol}", script, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit, ProofOfWork.None);
+            var plan = WalletTransactionDraft.ForSingleScript($"Claim {WalletAmountFormatter.Format(claimableAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {DomainSettings.FuelTokenSymbol}", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, claimableAmount);
         }
 
-        public WalletTransactionDraftResult BuildClaimSmRewardDraft()
+        public async Task<WalletTransactionDraftResult> BuildClaimSmRewardDraftAsync()
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -274,13 +298,21 @@ namespace Poltergeist.Wallet
 
             var address = Address.Parse(state.address);
 
-            var sb = new ScriptBuilder();
-            sb.AllowGas(address, Address.Null, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
-            sb.CallContract("stake", "MasterClaim", address);
-            sb.SpendGas(address);
-            var script = sb.EndScript();
+            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                accountManager.Settings.nexusName,
+                DomainSettings.RootChainName,
+                null,
+                address.GetPublicKey(),
+                (gasPrice, gasLimit) =>
+                {
+                    var sb = new ScriptBuilder();
+                    sb.AllowGas(address, Address.Null, gasPrice, gasLimit);
+                    sb.CallContract("stake", "MasterClaim", address);
+                    sb.SpendGas(address);
+                    return sb.EndScript();
+                });
 
-            var plan = WalletTransactionDraft.ForSingleScript("Claim SM reward", script, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit, ProofOfWork.None);
+            var plan = WalletTransactionDraft.ForSingleScript("Claim SM reward", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan);
         }
     }

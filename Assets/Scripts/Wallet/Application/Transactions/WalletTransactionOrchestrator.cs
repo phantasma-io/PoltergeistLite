@@ -78,7 +78,7 @@ namespace Poltergeist.Wallet
             }
 
             var scripts = BuildScriptList(draft);
-            var description = AppendEstimatedFeeIfNeeded(accountManager, draft, scripts);
+            var description = AppendEstimatedFeeIfNeeded(accountManager, draft);
 
             var auth = await _ui.RequestPasswordAsync(description, accountManager.CurrentPlatform);
             if (auth != PromptResult.Success)
@@ -148,30 +148,44 @@ namespace Poltergeist.Wallet
             return new List<byte[]>();
         }
 
-        private string AppendEstimatedFeeIfNeeded(AccountManager accountManager, WalletTransactionDraft draft, IReadOnlyList<byte[]> scripts)
+        // Shows the bill the chain is expected to settle. It does not show the ceiling the
+        // transaction offers. The unused part of an offer is returned, so the ceiling would
+        // overstate the cost.
+        // The estimate was computed against the live gas config while the draft was built.
+        // The two parts of the cost are shown separately, because they behave differently. The KCAL
+        // fee is spent. The SOUL storage deposit comes back when the rows it paid for are deleted.
+        private string AppendEstimatedFeeIfNeeded(AccountManager accountManager, WalletTransactionDraft draft)
         {
             var description = draft.Description;
 
-            if (accountManager.CurrentPlatform == PlatformKind.Phantasma && scripts.Count > 0)
+            if (accountManager.CurrentPlatform == PlatformKind.Phantasma)
             {
-                BigInteger usedGas = 0;
-                foreach (var script in scripts)
+                var fee = draft.Fee;
+                // Some dapp transactions have no honest number at all. Their script could not be
+                // read, and the dry-run is not available. Say so instead of inventing one.
+                if (fee == null)
                 {
-                    try
-                    {
-                        var vm = new GasMachine(script, 0, null);
-                        vm.Execute();
-                        usedGas += vm.UsedGas;
-                    }
-                    catch
-                    {
-                        usedGas += 400;
-                    }
+                    return description + "\nFee: unknown (this transaction could not be priced).";
                 }
 
-                var estimatedFee = usedGas * draft.GasPrice;
-                var feeDecimals = Tokens.GetTokenDecimals("KCAL", accountManager.CurrentPlatform);
-                description += $"\nEstimated fee: {WalletAmountFormatter.Format(estimatedFee, feeDecimals)} KCAL";
+                // Without the node's dry-run these numbers are Tier-1 bounds. They assume the
+                // largest number of new rows and a budget for the work of a script. "up to" is
+                // therefore the honest way to show them.
+                var qualifier = fee.IsExact ? string.Empty : "up to ";
+                var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
+                description += $"\nFee: {qualifier}{WalletAmountFormatter.Format(fee.ExpectedGasBillAmount, feeDecimals)} {DomainSettings.FuelTokenSymbol}";
+
+                if (fee.ExpectedEscrowAtoms > 0)
+                {
+                    var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
+                    description += $"\nStorage deposit (refundable): {qualifier}{WalletAmountFormatter.Format(fee.ExpectedEscrowAtoms, soulDecimals)} {DomainSettings.StakingTokenSymbol}";
+                }
+
+                if (fee.ExpectedRefundAtoms > 0)
+                {
+                    var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
+                    description += $"\nStorage deposit returned: {WalletAmountFormatter.Format(fee.ExpectedRefundAtoms, soulDecimals)} {DomainSettings.StakingTokenSymbol}";
+                }
             }
 
             return description;

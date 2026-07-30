@@ -12,6 +12,7 @@ using PhantasmaPhoenix.Cryptography.Extensions;
 using PhantasmaPhoenix.Protocol;
 using PhantasmaPhoenix.Protocol.Carbon;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 using PhantasmaPhoenix.RPC.Models;
 using PhantasmaPhoenix.Unity.Core;
 using PhantasmaPhoenix.Unity.Core.Logging;
@@ -245,7 +246,10 @@ namespace Poltergeist
                 alias = account.name,
                 address = AccountManager.Instance.MainState.address,
                 balances = balances,
-                avatar = state.avatarData,
+                // The chain stores no avatar for an account. The node filled that storage field
+                // with zeros whenever it returned one, so dapps have always received an empty
+                // avatar here. The field stays because the Phantasma Link account form has it.
+                avatar = string.Empty,
                 platform = platform,
                 external = targetPlatform != PlatformKind.Phantasma ? state.address : ""
             };
@@ -509,7 +513,12 @@ namespace Poltergeist
                         var consent = await PromptAsync("Allow dapp to send a transaction on your behalf?\n" + description);
                         if (consent)
                         {
-                            var draft = WalletTransactionDraft.ForSingleScript(description, script, chain, accountManager.Settings.feePrice, accountManager.Settings.feeLimit, pow, payload);
+                            // The dapp built this script, so its AllowGas call already sets the gas
+                            // ceiling, and the wallet must not change it. The estimate only fills
+                            // in the number on the confirmation. When no estimate can be made, the
+                            // transaction can still be sent, and the confirmation says so.
+                            var fee = await QuoteDappScriptAsync(accountManager, chain, script, payload);
+                            var draft = WalletTransactionDraft.ForSingleScript(description, script, chain, fee, pow, payload);
                             var (hash, _, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
                             callback(hash, sendError);
@@ -529,6 +538,42 @@ namespace Poltergeist
 
                 HandleDescriptionAsync().Forget(ex => Log.WriteWarning(ex.ToString()));
             });
+        }
+
+        /// <summary>
+        /// Returns the fee quote of a script a dapp sent. It is the ceiling of the script's own
+        /// AllowGas call, sharpened by the node's dry-run where that is available.
+        /// Returns null when no honest number can be produced. The prompt then says the fee is
+        /// unknown instead of inventing one, and it never stops the dapp. A failure to price
+        /// something limits what can be shown. It is not an error in signing.
+        /// </summary>
+        private static async Task<WalletFeeEstimate> QuoteDappScriptAsync(AccountManager accountManager, string chain, byte[] script, byte[] payload)
+        {
+            try
+            {
+                var signer = Address.Parse(accountManager.CurrentState.address);
+                return await accountManager.FeeEstimator.EstimateDappScriptAsync(
+                    accountManager.Settings.nexusName, chain, script, payload, signer.GetPublicKey());
+            }
+            catch (Exception ex)
+            {
+                Log.WriteWarning($"Dapp script fee quote unavailable: {ex.Message}");
+                return null;
+            }
+        }
+
+        /// <summary>See <see cref="QuoteDappScriptAsync"/>; ceilings stay exactly as the dapp built them.</summary>
+        private static async Task<WalletFeeEstimate> QuoteDappCarbonAsync(AccountManager accountManager, TxMsg txMsg)
+        {
+            try
+            {
+                return await accountManager.FeeEstimator.EstimateDappCarbonAsync(txMsg);
+            }
+            catch (Exception ex)
+            {
+                Log.WriteWarning($"Dapp transaction fee quote unavailable: {ex.Message}");
+                return null;
+            }
         }
 
         protected override void SignCarbonTransactionAndBroadcast(byte[] txBytes, Action<Hash, string> callback)
@@ -566,7 +611,8 @@ namespace Poltergeist
                         var consent = await PromptAsync($"Allow dapp to send a transaction on your behalf?\n\nCurrent nexus: {nexus}, chain: main\n\n{description}");
                         if (consent)
                         {
-                            var draft = WalletTransactionDraft.ForCarbon(description, txMsg, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
+                            var fee = await QuoteDappCarbonAsync(accountManager, txMsg);
+                            var draft = WalletTransactionDraft.ForCarbon(description, txMsg, DomainSettings.RootChainName, fee);
                             var (hash, txResult, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
 
@@ -1056,8 +1102,9 @@ namespace Poltergeist
                                 return;
                             }
 
+                            var fee = await QuoteDappScriptAsync(accountManager, tx.ChainName, tx.Script, tx.Payload);
                             var draft = WalletTransactionDraft.ForSingleScript(description, tx.Script, tx.ChainName,
-                                accountManager.Settings.feePrice, accountManager.Settings.feeLimit, ProofOfWork.None, tx.Payload);
+                                fee, ProofOfWork.None, tx.Payload);
                             var (routedHash, _, routedError) = await sendUi.SendTransactionDraftAsync(draft);
                             WindowActivator.Instance.Restore();
                             if (routedHash == Hash.Null && string.IsNullOrEmpty(routedError))

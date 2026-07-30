@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 
 namespace Poltergeist.Wallet
@@ -93,11 +94,63 @@ namespace Poltergeist.Wallet
             return new WalletFeeEstimate(MaxGas, MaxData, gasBill, escrowAtoms, refundAtoms, isExact: true, abortReason: null);
         }
 
+        /// <summary>
+        /// Returns the same ceilings with a better expected bill, which is still not exact. It is
+        /// used for a dapp transaction whose operation the planner knows. The ceilings stay the
+        /// dapp's own, and the bill can be worked out without a network call.
+        /// </summary>
+        public WalletFeeEstimate WithExpectedBill(ulong gasBill)
+        {
+            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false, abortReason: AbortReason);
+        }
+
         /// <summary>Tier-1 numbers annotated with a Tier-2 abort verdict.</summary>
         public WalletFeeEstimate WithAbort(string reason)
         {
             return new WalletFeeEstimate(MaxGas, MaxData, ExpectedGasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false,
                 abortReason: string.IsNullOrEmpty(reason) ? "The transaction would fail on-chain." : reason);
+        }
+
+        /// <summary>
+        /// Returns the estimate of a transaction built by a dapp, whose real cost the wallet
+        /// cannot work out on its own. The ceilings the transaction declares become the quote, and
+        /// it is shown with "up to" in front.
+        /// Every transaction carries those ceilings. A script has to contain an AllowGas call, and
+        /// a Carbon TxMsg has to carry maxGas and maxData. This bound therefore always exists. A
+        /// Tier-2 dry-run turns it into exact numbers where the node serves one.
+        /// </summary>
+        public static WalletFeeEstimate FromDeclaredCeilings(ulong maxGas, ulong maxData)
+        {
+            return new WalletFeeEstimate(maxGas, maxData, maxGas, maxData, 0, isExact: false, abortReason: null);
+        }
+
+        /// <summary>
+        /// Adds up the estimates of a draft that was split into several transactions, which happens
+        /// when the user selects many NFTs at once. The result is the total the user approves and
+        /// has to hold.
+        /// </summary>
+        public static WalletFeeEstimate Aggregate(IReadOnlyCollection<WalletFeeEstimate> parts)
+        {
+            if (parts == null || parts.Count == 0)
+            {
+                throw new ArgumentException("At least one estimate is required.", nameof(parts));
+            }
+
+            ulong maxGas = 0, maxData = 0, bill = 0, escrow = 0, refund = 0;
+            var exact = true;
+            string abortReason = null;
+            foreach (var part in parts)
+            {
+                maxGas += part.MaxGas;
+                maxData += part.MaxData;
+                bill += part.ExpectedGasBill;
+                escrow += part.ExpectedEscrowAtoms;
+                refund += part.ExpectedRefundAtoms;
+                exact &= part.IsExact;
+                abortReason ??= part.AbortReason;
+            }
+
+            return new WalletFeeEstimate(maxGas, maxData, bill, escrow, refund, exact, abortReason);
         }
 
         /// <summary>

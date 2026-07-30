@@ -102,6 +102,11 @@ namespace Poltergeist
             ExecuteAsync().Forget(LogTaskException);
         }
 
+        // The lifetime of a Carbon transaction. It is the same 20 minutes the SDK uses when it
+        // sends a script, and it is cut down below to the expiry window of the chain. Both kinds of
+        // transaction then expire in the same way.
+        private static readonly TimeSpan CarbonTxLifetime = TimeSpan.FromMinutes(20);
+
         public void SignAndSendCarbonTransaction(TxMsg tx, Action<Hash, string> callback)
         {
             async Task ExecuteAsync()
@@ -112,6 +117,17 @@ namespace Poltergeist
                         {
                             try
                             {
+                                // A draft the wallet built leaves the expiry at zero, so the time
+                                // starts running here, when the transaction is signed. It does not
+                                // run while the user reads the confirmation.
+                                // A transaction sent by a dapp carries its own expiry and is signed
+                                // exactly as it arrived.
+                                if (tx.expiry == 0)
+                                {
+                                    var gasSnapshot = await GasConfigProvider.GetAsync();
+                                    var lifetime = CarbonTxLifetime <= gasSnapshot.ExpiryWindow ? CarbonTxLifetime : gasSnapshot.ExpiryWindow;
+                                    tx.expiry = DateTimeOffset.UtcNow.Add(lifetime).ToUnixTimeMilliseconds();
+                                }
                                 var result = await AsyncPhantasma.FromApi(
                                     (Action<string, string> onSuccess, Action<EPHANTASMA_SDK_ERROR_TYPE, string> onError) =>
                                         phantasmaApi.SignAndSendCarbonTransaction(

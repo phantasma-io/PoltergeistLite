@@ -1052,7 +1052,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var planResult = transferService.BuildFungibleTransferDraft(symbol, amount, destination);
+            var planResult = await transferService.BuildFungibleTransferDraftAsync(symbol, amount, destination);
             if (!planResult.Success)
             {
                 await ShowErrorAsync(planResult.Error);
@@ -1113,7 +1113,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var draftResult = stakeService.BuildStakeDraft(amount);
+            var draftResult = await stakeService.BuildStakeDraftAsync(amount);
             if (!draftResult.Success)
             {
                 await ShowErrorAsync(draftResult.Error);
@@ -1172,7 +1172,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var draftResult = stakeService.BuildUnstakeDraft(amount);
+            var draftResult = await stakeService.BuildUnstakeDraftAsync(amount);
             if (!draftResult.Success)
             {
                 await ShowErrorAsync(draftResult.Error);
@@ -1210,7 +1210,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var draftResult = stakeService.BuildClaimKcalDraft(entry.Claimable);
+            var draftResult = await stakeService.BuildClaimKcalDraftAsync(entry.Claimable);
             if (!draftResult.Success)
             {
                 await ShowErrorAsync(draftResult.Error);
@@ -1238,7 +1238,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var prep = burnService.PrepareFungibleBurn(entry.Symbol, entry.Available, amount);
+            var prep = await burnService.PrepareFungibleBurnAsync(entry.Symbol, entry.Available, amount);
             if (!prep.Success)
             {
                 await ShowErrorAsync(prep.Error);
@@ -1258,7 +1258,7 @@ namespace Poltergeist.UiToolkit.Balances
 
         private async Task ClaimSmRewardAsync()
         {
-            var draftResult = stakeService.BuildClaimSmRewardDraft();
+            var draftResult = await stakeService.BuildClaimSmRewardDraftAsync();
             if (!draftResult.Success)
             {
                 await ShowErrorAsync(draftResult.Error);
@@ -1579,10 +1579,11 @@ namespace Poltergeist.UiToolkit.Balances
                 return true;
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
+            // This only asks whether the wallet holds any fuel at all. The real amount is checked
+            // against the gas offer once the draft has been priced. See
+            // WalletFeeRequirement.DescribeMissingFuel.
             var tcs = new TaskCompletionSource<(PromptResult result, string error)>(TaskCreationOptions.RunContinuationsAsynchronously);
-            feeRequirement.EnsureKcal(minFee, (result, error) => tcs.TrySetResult((result, error)));
+            feeRequirement.EnsureKcal(System.Numerics.BigInteger.One, (result, error) => tcs.TrySetResult((result, error)));
             var (res, errorText) = await tcs.Task;
             if (res == PromptResult.Success)
             {

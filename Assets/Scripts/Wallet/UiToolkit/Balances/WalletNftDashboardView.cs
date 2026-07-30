@@ -1808,7 +1808,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var draft = nftTransferService.BuildNftTransferDraft(symbol, destination, selectedIds);
+            var draft = await nftTransferService.BuildNftTransferDraftAsync(symbol, destination, selectedIds);
             if (!draft.Success)
             {
                 await ShowErrorAsync(draft.Error);
@@ -1856,7 +1856,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var prep = burnService.PrepareNftBurn(symbol, selectedIds);
+            var prep = await burnService.PrepareNftBurnAsync(symbol, selectedIds);
             if (!prep.Success)
             {
                 await ShowErrorAsync(prep.Error);

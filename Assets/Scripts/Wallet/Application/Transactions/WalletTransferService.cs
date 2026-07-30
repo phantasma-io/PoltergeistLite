@@ -1,10 +1,12 @@
 using System;
 using System.Numerics;
+using System.Threading.Tasks;
 using PhantasmaPhoenix.Core;
 using PhantasmaPhoenix.Cryptography;
 using PhantasmaPhoenix.Protocol;
 using PhantasmaPhoenix.Protocol.Carbon;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 using PhantasmaPhoenix.VM;
 using PhantasmaPhoenix.Unity.Core.Logging;
 using Poltergeist;
@@ -55,7 +57,7 @@ namespace Poltergeist.Wallet
             return ValidationResult<BigInteger, BigInteger>.Ok(minAmount, available);
         }
 
-        public WalletTransactionDraftResult BuildFungibleTransferDraft(string symbol, BigInteger requestedAmount, string destinationText)
+        public async Task<WalletTransactionDraftResult> BuildFungibleTransferDraftAsync(string symbol, BigInteger requestedAmount, string destinationText)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -68,16 +70,9 @@ namespace Poltergeist.Wallet
                 return WalletTransactionDraftResult.Fail(validationError);
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
-            if (!EnsureKcal(accountManager, minFee, out var feeError))
-            {
-                return WalletTransactionDraftResult.Fail(feeError);
-            }
-
+            // The check for fuel happens after the estimate, once the real gas offer is known. See
+            // WalletFeeRequirement.DescribeMissingFuel.
             var chain = DomainSettings.RootChainName;
-            var gasPrice = accountManager.Settings.feePrice;
-            var gasLimit = accountManager.Settings.feeLimit;
 
             if (!accountManager.Settings.useVmTransactions)
             {
@@ -91,12 +86,14 @@ namespace Poltergeist.Wallet
                 {
                     var tokenCarbonId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform);
 
+                    // The gas fields stay at zero until the estimate below fills them in. They take
+                    // the same number of bytes whatever their value, so the transaction the
+                    // estimator measures already has its final size.
+                    // No expiry is set here. The send path sets it against the expiry window of the
+                    // chain, at signing time, so it cannot run out while the user reads the draft.
                     var tx = new TxMsg
                     {
                         type = TxTypes.TransferFungible,
-                        expiry = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds(),
-                        maxGas = (ulong)accountManager.Settings.scriptlessMaxGas,
-                        maxData = (ulong)accountManager.Settings.scriptlessMaxData,
                         gasFrom = new Bytes32(source.GetPublicKey()),
                         payload = new SmallString(accountManager.WalletIdentifier),
                         msg = new TxMsgTransferFungible
@@ -107,8 +104,18 @@ namespace Poltergeist.Wallet
                         }
                     };
 
+                    var estimate = await accountManager.FeeEstimator.EstimateCarbonAsync(tx, NativeFeeKind.TransferFungible);
+                    tx.maxGas = estimate.MaxGas;
+                    tx.maxData = estimate.MaxData;
+
+                    var fuelError = _feeRequirement.DescribeMissingFuel(estimate);
+                    if (fuelError != null)
+                    {
+                        return WalletTransactionDraftResult.Fail(fuelError);
+                    }
+
                     var description = BuildDescription(symbol, amount, decimals, destination);
-                    var plan = WalletTransactionDraft.ForCarbon(description, tx, chain, gasPrice, gasLimit);
+                    var plan = WalletTransactionDraft.ForCarbon(description, tx, chain, estimate);
                     return WalletTransactionDraftResult.CreateSuccess(plan, bigIntAmount);
                 }
                 catch (Exception e)
@@ -119,23 +126,38 @@ namespace Poltergeist.Wallet
 
             try
             {
-                var sb = new ScriptBuilder();
-                sb.AllowGas(source, Address.Null, gasPrice, gasLimit);
+                var transferWholeKcalBalance = symbol == "KCAL" && amount == availableBalance;
+                var (script, estimate) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                    accountManager.Settings.nexusName,
+                    chain,
+                    null,
+                    source.GetPublicKey(),
+                    (gasPrice, gasLimit) =>
+                    {
+                        var sb = new ScriptBuilder();
+                        sb.AllowGas(source, Address.Null, gasPrice, gasLimit);
 
-                if (symbol == "KCAL" && amount == availableBalance)
-                {
-                    sb.TransferBalance(symbol, source, destination);
-                }
-                else
-                {
-                    sb.TransferTokens(symbol, source, destination, bigIntAmount);
-                }
+                        if (transferWholeKcalBalance)
+                        {
+                            sb.TransferBalance(symbol, source, destination);
+                        }
+                        else
+                        {
+                            sb.TransferTokens(symbol, source, destination, bigIntAmount);
+                        }
 
-                sb.SpendGas(source);
-                var script = sb.EndScript();
+                        sb.SpendGas(source);
+                        return sb.EndScript();
+                    });
+
+                var fuelError = _feeRequirement.DescribeMissingFuel(estimate);
+                if (fuelError != null)
+                {
+                    return WalletTransactionDraftResult.Fail(fuelError);
+                }
 
                 var description = BuildDescription(symbol, amount, decimals, destination);
-                var plan = WalletTransactionDraft.ForSingleScript(description, script, chain, gasPrice, gasLimit, ProofOfWork.None);
+                var plan = WalletTransactionDraft.ForSingleScript(description, script, chain, estimate, ProofOfWork.None);
                 return WalletTransactionDraftResult.CreateSuccess(plan, bigIntAmount);
             }
             catch (Exception e)
@@ -237,22 +259,5 @@ namespace Poltergeist.Wallet
             return BigInteger.Pow(10, exponent);
         }
 
-        private bool EnsureKcal(AccountManager accountManager, BigInteger minAmount, out string error)
-        {
-            var success = true;
-            string localError = null;
-
-            _feeRequirement.EnsureKcal(minAmount, (feeResult, err) =>
-            {
-                if (feeResult != PromptResult.Success)
-                {
-                    success = false;
-                    localError = string.IsNullOrEmpty(err) ? "KCAL is required to make transactions!" : err;
-                }
-            });
-
-            error = localError;
-            return success;
-        }
     }
 }

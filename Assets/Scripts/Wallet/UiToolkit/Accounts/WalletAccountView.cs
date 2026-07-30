@@ -588,7 +588,7 @@ namespace Poltergeist.UiToolkit.Accounts
                 return;
             }
 
-            var plan = accountAdminService.BuildMigrateDraft(newKeys.Address);
+            var plan = await accountAdminService.BuildMigrateDraftAsync(newKeys.Address);
             if (!plan.Success)
             {
                 SetStatus(plan.Error);
@@ -670,7 +670,7 @@ namespace Poltergeist.UiToolkit.Accounts
                 return;
             }
 
-            var draft = accountAdminService.BuildRegisterNameDraft(name, accountManager.CurrentState.address);
+            var draft = await accountAdminService.BuildRegisterNameDraftAsync(name, accountManager.CurrentState.address);
             if (!draft.Success)
             {
                 SetStatus(draft.Error);
@@ -1113,10 +1113,14 @@ namespace Poltergeist.UiToolkit.Accounts
                 return true;
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
+            // This only asks whether the wallet holds any fuel at all, so that a user with an empty
+            // wallet is told before filling in a form.
+            // How much fuel is really needed is not known until the transaction has been priced. The
+            // draft services check that against the real gas offer once it exists.
+            // A fixed threshold here used to refuse transactions that cost a fraction of it, and to
+            // accept ones that cost thousands of times more.
             var tcs = new TaskCompletionSource<(PromptResult result, string error)>(TaskCreationOptions.RunContinuationsAsynchronously);
-            feeRequirement.EnsureKcal(minFee, (result, error) => tcs.TrySetResult((result, error)));
+            feeRequirement.EnsureKcal(System.Numerics.BigInteger.One, (result, error) => tcs.TrySetResult((result, error)));
             var (res, errorText) = await tcs.Task;
             if (res == PromptResult.Success)
             {

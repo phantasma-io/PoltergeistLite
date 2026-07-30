@@ -27,7 +27,7 @@ namespace Poltergeist.Wallet
             NftViewBuilder = new WalletNftViewBuilder();
             NftViewState = new WalletNftViewState();
             NftViewPresenter = new WalletNftPresenter(NftViewBuilder, NftViewState, NftSource, () => AccountManager.Instance);
-            NftTransactions = new WalletNftTransactionBuilder(() => AccountManager.Instance);
+            NftTransactions = new WalletNftTransactionBuilder();
             UiSignals = new WalletUiSignals(() => AccountManager.Instance);
             BalanceViewState = new WalletBalanceViewState();
             BalanceViewBuilder = new WalletBalanceViewBuilder();
@@ -36,7 +36,6 @@ namespace Poltergeist.Wallet
             HistoryViewBuilder = new WalletHistoryViewBuilder();
             HistoryPresenter = new WalletHistoryPresenter(HistoryViewBuilder, HistoryViewState, Data, () => AccountManager.Instance);
             FeeRequirement = new WalletFeeRequirement(() => AccountManager.Instance);
-            FeeService = new WalletFeeService(() => AccountManager.Instance);
             TransferService = new WalletTransferService(() => AccountManager.Instance, FeeRequirement);
             StakeService = new WalletStakeService(() => AccountManager.Instance);
             BurnService = new WalletBurnService(() => AccountManager.Instance, NftTransactions, FeeRequirement);
@@ -90,7 +89,6 @@ namespace Poltergeist.Wallet
 
         public WalletHistoryPresenter HistoryPresenter { get; }
 
-        public WalletFeeService FeeService { get; }
 
         public WalletTransferService TransferService { get; }
 

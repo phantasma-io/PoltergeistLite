@@ -3,12 +3,14 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 using PhantasmaPhoenix.Cryptography;
 using PhantasmaPhoenix.Core;
 using PhantasmaPhoenix.Protocol;
 using PhantasmaPhoenix.Protocol.Carbon;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain.Modules;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 using PhantasmaPhoenix.VM;
 using PhantasmaPhoenix.Unity.Core.Logging;
 
@@ -19,6 +21,17 @@ namespace Poltergeist.Wallet
     /// </summary>
     public sealed class WalletBurnService
     {
+        // Storage rows a burn can newly create, which the chain escrows against TxMsg.maxData.
+        // The SDK's per-kind default for burns is 0, because it treats a burn as row-freeing,
+        // so these are supplied explicitly at every scriptless burn site. An offer above the
+        // need costs nothing, because the chain takes only the rows that are really created.
+        // An offer below it aborts the transaction, and the envelope fee is still charged.
+        private const long BurnFungibleFreshRows = 2;
+
+        // Same two rows, plus one per instance for a fresh balance row when the instance carries an
+        // infused token the owner does not already hold.
+        private static long NftBurnFreshRows(int instanceCount) => BurnFungibleFreshRows + instanceCount;
+
         private readonly Func<AccountManager> _accountProvider;
         private readonly WalletNftTransactionBuilder _nftBuilder;
         private readonly WalletFeeRequirement _feeRequirement;
@@ -30,7 +43,7 @@ namespace Poltergeist.Wallet
             _feeRequirement = feeRequirement ?? throw new ArgumentNullException(nameof(feeRequirement));
         }
 
-        public ValidationResult<WalletTransactionDraft> PrepareFungibleBurn(string symbol, BigInteger availableAmount, BigInteger requestedAmount)
+        public async Task<ValidationResult<WalletTransactionDraft>> PrepareFungibleBurnAsync(string symbol, BigInteger availableAmount, BigInteger requestedAmount)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -54,18 +67,18 @@ namespace Poltergeist.Wallet
                 return ValidationResult<WalletTransactionDraft>.Fail("Invalid burn amount.");
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
-            var feeCheck = EnsureKcal(accountManager, minFee);
-            if (!feeCheck.Success)
-            {
-                return ValidationResult<WalletTransactionDraft>.Fail(feeCheck.Error);
-            }
-
-            var draftResult = BuildFungibleBurnDraft(symbol, requestedAmount, state, accountManager);
+            var draftResult = await BuildFungibleBurnDraftAsync(symbol, requestedAmount, state, accountManager);
             if (!draftResult.Success)
             {
                 return ValidationResult<WalletTransactionDraft>.Fail(draftResult.Error);
+            }
+
+            // This is checked here and not earlier, because the amount of fuel a burn has to offer
+            // is known only once the transaction has been priced.
+            var fuelError = _feeRequirement.DescribeMissingFuel(draftResult.Draft.Fee);
+            if (fuelError != null)
+            {
+                return ValidationResult<WalletTransactionDraft>.Fail(fuelError);
             }
 
             var decimals = Tokens.GetTokenDecimals(symbol, accountManager.CurrentPlatform);
@@ -73,14 +86,14 @@ namespace Poltergeist.Wallet
             return ValidationResult<WalletTransactionDraft>.Ok(draftResult.Draft, message);
         }
 
-        public WalletTransactionDraftResult BuildFungibleBurnDraft(string symbol, BigInteger amount)
+        public Task<WalletTransactionDraftResult> BuildFungibleBurnDraftAsync(string symbol, BigInteger amount)
         {
             var accountManager = _accountProvider();
             var state = accountManager?.CurrentState;
-            return BuildFungibleBurnDraft(symbol, amount, state, accountManager);
+            return BuildFungibleBurnDraftAsync(symbol, amount, state, accountManager);
         }
 
-        private WalletTransactionDraftResult BuildFungibleBurnDraft(string symbol, BigInteger amount, AccountState state, AccountManager accountManager)
+        private async Task<WalletTransactionDraftResult> BuildFungibleBurnDraftAsync(string symbol, BigInteger amount, AccountState state, AccountManager accountManager)
         {
             if (accountManager == null)
             {
@@ -115,30 +128,38 @@ namespace Poltergeist.Wallet
 
             if (!accountManager.Settings.useVmTransactions)
             {
-                return BuildScriptlessFungibleBurnDraft(symbol, burnAmount, target, accountManager, decimals);
+                return await BuildScriptlessFungibleBurnDraftAsync(symbol, burnAmount, target, accountManager, decimals);
             }
 
-            var sb = new ScriptBuilder();
-            sb.AllowGas(target, Address.Null, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
-            sb.CallInterop("Runtime.BurnTokens", target, symbol, burnAmount);
-            sb.SpendGas(target);
-            var script = sb.EndScript();
+            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                accountManager.Settings.nexusName,
+                DomainSettings.RootChainName,
+                null,
+                target.GetPublicKey(),
+                (gasPrice, gasLimit) =>
+                {
+                    var sb = new ScriptBuilder();
+                    sb.AllowGas(target, Address.Null, gasPrice, gasLimit);
+                    sb.CallInterop("Runtime.BurnTokens", target, symbol, burnAmount);
+                    sb.SpendGas(target);
+                    return sb.EndScript();
+                },
+                parameters: WalletFeeEstimator.ForScriptOperations(1, BurnFungibleFreshRows));
 
-            var plan = WalletTransactionDraft.ForSingleScript($"Burn {WalletAmountFormatter.Format(burnAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {symbol} tokens", script, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit, ProofOfWork.None);
+            var plan = WalletTransactionDraft.ForSingleScript($"Burn {WalletAmountFormatter.Format(burnAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {symbol} tokens", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, burnAmount);
         }
 
-        private WalletTransactionDraftResult BuildScriptlessFungibleBurnDraft(string symbol, BigInteger burnAmount, Address source, AccountManager accountManager, uint decimals)
+        private async Task<WalletTransactionDraftResult> BuildScriptlessFungibleBurnDraftAsync(string symbol, BigInteger burnAmount, Address source, AccountManager accountManager, uint decimals)
         {
             try
             {
                 var tokenCarbonId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform);
+                // No expiry is set here. The send path sets it against the expiry window of the
+                // chain, at signing time, so it cannot run out while the user reads the draft.
                 var tx = new TxMsg
                 {
                     type = TxTypes.BurnFungible,
-                    expiry = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds(),
-                    maxGas = (ulong)accountManager.Settings.scriptlessMaxGas,
-                    maxData = (ulong)accountManager.Settings.scriptlessMaxData,
                     gasFrom = new Bytes32(source.GetPublicKey()),
                     payload = new SmallString(accountManager.WalletIdentifier),
                     msg = new TxMsgBurnFungible
@@ -148,8 +169,17 @@ namespace Poltergeist.Wallet
                     }
                 };
 
+                // A burn is not row-free, so the SDK's per-kind default of zero fresh rows would
+                // offer maxData = 0 and the chain would abort the transaction the moment it has to
+                // escrow one. A burn can create up to two fresh rows - the token's burn counter
+                // and the sink balance row - either of which is new the first time a given token
+                // is burnt on this chain.
+                var fee = await accountManager.FeeEstimator.EstimateCarbonAsync(tx, NativeFeeKind.BurnFungible, new NativeFeeParams { FreshRows = BurnFungibleFreshRows });
+                tx.maxGas = fee.MaxGas;
+                tx.maxData = fee.MaxData;
+
                 var description = $"Burn {WalletAmountFormatter.Format(burnAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {symbol} tokens";
-                var plan = WalletTransactionDraft.ForCarbon(description, tx, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
+                var plan = WalletTransactionDraft.ForCarbon(description, tx, DomainSettings.RootChainName, fee);
                 return WalletTransactionDraftResult.CreateSuccess(plan, burnAmount);
             }
             catch (Exception e)
@@ -158,7 +188,7 @@ namespace Poltergeist.Wallet
             }
         }
 
-        public ValidationResult<WalletTransactionDraft> PrepareNftBurn(string symbol, IEnumerable<string> nftIds)
+        public async Task<ValidationResult<WalletTransactionDraft>> PrepareNftBurnAsync(string symbol, IEnumerable<string> nftIds)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -183,44 +213,67 @@ namespace Poltergeist.Wallet
                 return ValidationResult<WalletTransactionDraft>.Fail("No NFTs selected.");
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
-            var feeCheck = EnsureKcal(accountManager, minFee);
-            if (!feeCheck.Success)
-            {
-                return ValidationResult<WalletTransactionDraft>.Fail(feeCheck.Error);
-            }
-
             var target = Address.Parse(state.address);
             var message = $"Are you sure you want to burn (destroy) {ids.Count} {symbol} NFTs?";
 
             if (!accountManager.Settings.useVmTransactions)
             {
-                var scriptlessDraft = BuildScriptlessNftBurnDraft(symbol, ids, target, accountManager);
+                var scriptlessDraft = await BuildScriptlessNftBurnDraftAsync(symbol, ids, target, accountManager);
                 if (!scriptlessDraft.Success)
                 {
                     Log.WriteWarning($"[Burn] Scriptless NFT burn build failed. symbol={symbol}, count={ids.Count}, ids={string.Join(", ", ids.Take(3))}, error={scriptlessDraft.Error}");
                     return ValidationResult<WalletTransactionDraft>.Fail(scriptlessDraft.Error);
                 }
 
+                var scriptlessFuelError = _feeRequirement.DescribeMissingFuel(scriptlessDraft.Draft.Fee);
+                if (scriptlessFuelError != null)
+                {
+                    return ValidationResult<WalletTransactionDraft>.Fail(scriptlessFuelError);
+                }
+
                 return ValidationResult<WalletTransactionDraft>.Ok(scriptlessDraft.Draft, message);
             }
 
-            byte[] script;
+            List<byte[]> scripts;
+            WalletFeeEstimate fee;
             try
             {
-                script = _nftBuilder.BuildBurnScript(symbol, ids, target);
+                // Split into groups, the same way NFT transfers are. A burn script also grows with
+                // every item, in size, in work units, in events and in the rows it frees. One script
+                // without a limit would outgrow the fee estimate made for it.
+                scripts = new List<byte[]>();
+                var fees = new List<WalletFeeEstimate>();
+                foreach (var chunk in _nftBuilder.SplitIds(ids))
+                {
+                    var (script, chunkFee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                        accountManager.Settings.nexusName,
+                        DomainSettings.RootChainName,
+                        null,
+                        target.GetPublicKey(),
+                        (gasPrice, gasLimit) => _nftBuilder.BuildBurnScript(symbol, chunk, target, gasPrice, gasLimit),
+                        parameters: WalletFeeEstimator.ForScriptOperations(chunk.Count, NftBurnFreshRows(chunk.Count)));
+                    scripts.Add(script);
+                    fees.Add(chunkFee);
+                }
+
+                fee = WalletFeeEstimate.Aggregate(fees);
             }
             catch (Exception e)
             {
                 return ValidationResult<WalletTransactionDraft>.Fail($"Failed to build NFT burn transaction.\n{e.Message}");
             }
 
-            var plan = WalletTransactionDraft.ForSingleScript($"Burn {ids.Count} {symbol} NFTs", script, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit, ProofOfWork.None);
+            var scriptFuelError = _feeRequirement.DescribeMissingFuel(fee);
+            if (scriptFuelError != null)
+            {
+                return ValidationResult<WalletTransactionDraft>.Fail(scriptFuelError);
+            }
+
+            var plan = WalletTransactionDraft.ForScripts($"Burn {ids.Count} {symbol} NFTs", scripts, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return ValidationResult<WalletTransactionDraft>.Ok(plan, message);
         }
 
-        private WalletTransactionDraftResult BuildScriptlessNftBurnDraft(string symbol, IReadOnlyList<string> ids, Address source, AccountManager accountManager)
+        private async Task<WalletTransactionDraftResult> BuildScriptlessNftBurnDraftAsync(string symbol, IReadOnlyList<string> ids, Address source, AccountManager accountManager)
         {
             if (ids == null || ids.Count == 0)
             {
@@ -264,9 +317,6 @@ namespace Poltergeist.Wallet
                     var tx = new TxMsg
                     {
                         type = TxTypes.BurnNonFungible,
-                        expiry = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds(),
-                        maxGas = (ulong)accountManager.Settings.scriptlessMaxGas,
-                        maxData = (ulong)accountManager.Settings.scriptlessMaxData,
                         gasFrom = owner,
                         payload = new SmallString(accountManager.WalletIdentifier),
                         msg = new TxMsgBurnNonFungible
@@ -276,8 +326,12 @@ namespace Poltergeist.Wallet
                         }
                     };
 
+                    var fee = await accountManager.FeeEstimator.EstimateCarbonAsync(tx, NativeFeeKind.BurnNonFungible, new NativeFeeParams { FreshRows = NftBurnFreshRows(1) });
+                    tx.maxGas = fee.MaxGas;
+                    tx.maxData = fee.MaxData;
+
                     var description = $"Burn {ids.Count} {symbol} NFTs";
-                    var plan = WalletTransactionDraft.ForCarbon(description, tx, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
+                    var plan = WalletTransactionDraft.ForCarbon(description, tx, DomainSettings.RootChainName, fee);
                     return WalletTransactionDraftResult.CreateSuccess(plan);
                 }
 
@@ -339,9 +393,6 @@ namespace Poltergeist.Wallet
                 var multiTx = new TxMsg
                 {
                     type = TxTypes.Call_Multi,
-                    expiry = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds(),
-                    maxGas = (ulong)accountManager.Settings.scriptlessMaxGas,
-                    maxData = (ulong)accountManager.Settings.scriptlessMaxData,
                     gasFrom = owner,
                     payload = new SmallString(accountManager.WalletIdentifier),
                     msg = new TxMsgCall_Multi
@@ -350,8 +401,15 @@ namespace Poltergeist.Wallet
                     }
                 };
 
+                // Priced as N non-fungible burns even though it travels as Call_Multi: the chain
+                // charges the same per-instance work units either way, and the estimator derives the
+                // witness form from the transaction type.
+                var multiFee = await accountManager.FeeEstimator.EstimateCarbonAsync(multiTx, NativeFeeKind.BurnNonFungible, new NativeFeeParams { Count = (uint)ids.Count, FreshRows = NftBurnFreshRows(ids.Count) });
+                multiTx.maxGas = multiFee.MaxGas;
+                multiTx.maxData = multiFee.MaxData;
+
                 var multiDescription = $"Burn {ids.Count} {symbol} NFTs";
-                var multiPlan = WalletTransactionDraft.ForCarbon(multiDescription, multiTx, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit);
+                var multiPlan = WalletTransactionDraft.ForCarbon(multiDescription, multiTx, DomainSettings.RootChainName, multiFee);
                 return WalletTransactionDraftResult.CreateSuccess(multiPlan);
             }
             catch (Exception e)
@@ -375,18 +433,5 @@ namespace Poltergeist.Wallet
         private const string InvalidCarbonAddressError = "NFT Carbon address is invalid. Refresh the NFT list and try again.";
 
 
-        public ValidationResult EnsureKcal(AccountManager accountManager, BigInteger minAmount)
-        {
-            var result = ValidationResult.Ok();
-            _feeRequirement.EnsureKcal(minAmount, (feeResult, error) =>
-            {
-                if (feeResult != PromptResult.Success)
-                {
-                    result = ValidationResult.Fail(string.IsNullOrEmpty(error) ? "KCAL is required to make transactions!" : error);
-                }
-            });
-
-            return result;
-        }
     }
 }
