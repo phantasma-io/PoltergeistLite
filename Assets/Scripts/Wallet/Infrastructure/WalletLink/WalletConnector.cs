@@ -220,8 +220,13 @@ namespace Poltergeist
                 state.balances = Array.Empty<Poltergeist.Balance>();
             }
 
-            // Protocol 3 added per-token NFT ids; older dapps do not expect that field, so emit it
-            // only from v3 on and otherwise keep the original scalar-only balance shape.
+            // Version 3 of the protocol added the NFT ids of each token. Older dapps do not expect
+            // that field, so it is sent from version 3 on, and older versions keep the plain
+            // balance form.
+            // The wallet no longer walks through whole collections, because one collection can hold
+            // millions of ids. The answer therefore carries the ids the wallet has already loaded
+            // for its own NFT tab and nothing more. A dapp that needs the full list reads it
+            // from the public RPC itself.
             var includeIds = version >= 3;
             var balances = state.balances.Select(token =>
             {
@@ -234,7 +239,9 @@ namespace Poltergeist
 
                 if (includeIds)
                 {
-                    balance.ids = token.Ids;
+                    balance.ids = token.Fungible
+                        ? Array.Empty<string>()
+                        : (AccountManager.Instance.GetNfts(token.Symbol)?.Select(x => x.Id).ToArray() ?? Array.Empty<string>());
                 }
 
                 return balance;

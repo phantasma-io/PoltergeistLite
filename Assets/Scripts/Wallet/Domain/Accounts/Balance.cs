@@ -17,7 +17,6 @@ namespace Poltergeist
         public bool Fungible;
         public string PendingPlatform;
         public string PendingHash;
-        public string[] Ids;
 
         private static int DisplayPrecision => AccountManager.Instance?.Settings?.balanceDisplayPrecision ?? 4;
         public string AvailableText => WalletAmountFormatter.Format(Available, Decimals, DisplayPrecision);

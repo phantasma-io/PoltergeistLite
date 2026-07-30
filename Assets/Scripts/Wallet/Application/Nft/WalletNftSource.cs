@@ -39,6 +39,27 @@ namespace Poltergeist.Wallet
             return Account?.GetNfts(symbol);
         }
 
+        /// <summary>The number of items owned, taken from the balance. It does not depend on how many
+        /// are loaded.</summary>
+        public int GetTotalCount(string symbol)
+        {
+            return Account?.GetNftTotalCount(symbol) ?? 0;
+        }
+
+        /// <summary>True when the whole collection is in memory. Sorting and filtering in the wallet
+        /// mean something only then.</summary>
+        public bool AreFullyLoaded(string symbol)
+        {
+            return Account?.AreNftsFullyLoaded(symbol) ?? false;
+        }
+
+        /// <summary>Asks for at least this many items to be loaded. It does nothing when that many are
+        /// loaded already.</summary>
+        public void RequestUpTo(string symbol, int requiredCount)
+        {
+            Account?.RequestNftsUpTo(symbol, requiredCount);
+        }
+
         public void SortTtrsNfts(string symbol)
         {
             Account?.SortTtrsNfts(symbol);

@@ -11,6 +11,7 @@ using Poltergeist.Wallet;
 using PhantasmaPhoenix.Core.Extensions;
 using Newtonsoft.Json.Linq;
 using PhantasmaPhoenix.RPC.Models;
+using PhantasmaPhoenix.RPC.Types;
 using PhantasmaPhoenix.Unity.Core;
 using PhantasmaPhoenix.NFT;
 using PhantasmaPhoenix.NFT.Extensions;
@@ -25,6 +26,15 @@ namespace Poltergeist
 {
     public partial class AccountManager
     {
+        // The size of one page. The node accepts a page of 1 to 100 items and refuses anything
+        // outside that range, so 100 is the smallest number of requests it will serve.
+        private const uint AccountPageSize = 100;
+
+        // The largest number of pages one fetch may read. The node moves its cursor forward on
+        // every page, so this limit is only reached against an endpoint that is broken or hostile.
+        // The user chooses the RPC address, so the wallet must not read without end against one.
+        private const int AccountMaxPages = 200;
+
         public void RefreshBalances(bool force, PlatformKind platforms = PlatformKind.None, Action callback = null)
         {
             async Task ExecuteAsync()
@@ -108,8 +118,8 @@ namespace Poltergeist
                 UpdateOpenAccount();
                 try
                 {
-                    var acc = await AsyncPhantasma.FromApi<PhantasmaPhoenix.RPC.Models.AccountResult>(
-                        (onSuccess, onError) => phantasmaApi.GetAccount(
+                    var info = await AsyncPhantasma.FromApi<AccountInfoResult>(
+                        (onSuccess, onError) => phantasmaApi.GetAccountInfo(
                             keys.Address.Text,
                             onSuccess,
                             onError,
@@ -117,7 +127,24 @@ namespace Poltergeist
                             retries: NetworkRetryPolicy.Retries),
                         session.Token);
 
-                    if (!IsSessionCurrent(session, PlatformKind.Phantasma, acc?.Address))
+                    if (!IsSessionCurrent(session, PlatformKind.Phantasma, info?.Address))
+                    {
+                        return;
+                    }
+
+                    // Balances come from two separate lists, and each one is read page by page.
+                    // The first list carries the token balances with their amounts. The second
+                    // lists the NFT collections in which this address owns at least one item.
+                    // Both are read to their last page before anything is reported. A failure half
+                    // way through then shows up as an error. Otherwise the user would see a short
+                    // balance list and read it as "these tokens are gone".
+                    // The ids of the single NFTs are deliberately not listed here. A collection can
+                    // hold millions of them. The NFT tab asks for them page by page when it needs
+                    // them.
+                    var fungibleBalances = await FetchFungibleBalancesAsync(keys.Address.Text, session.Token);
+                    var ownedNftTokens = await FetchOwnedNftTokensAsync(keys.Address.Text, session.Token);
+
+                    if (!IsSessionCurrent(session, PlatformKind.Phantasma, info.Address))
                     {
                         return;
                     }
@@ -125,7 +152,7 @@ namespace Poltergeist
                     var balanceMap = new Dictionary<string, Balance>();
                     HashSet<string> missingTokens = null;
 
-                    foreach (var entry in acc.Balances)
+                    foreach (var entry in fungibleBalances)
                     {
                         var token = Tokens.GetToken(entry.Symbol, PlatformKind.Phantasma);
                         var decimals = token?.Decimals ?? 8;
@@ -146,19 +173,63 @@ namespace Poltergeist
                             Chain = entry.Chain,
                             Decimals = decimals,
                             Burnable = token?.IsBurnable() ?? true,
-                            Fungible = token?.IsFungible() ?? true,
-                            Ids = entry.Ids
+                            Fungible = token?.IsFungible() ?? true
                         };
 
+                    }
+
+                    // Each owned NFT collection becomes one balance row; its instance count comes
+                    // from the token's balance row (the amount is exact regardless of collection
+                    // size, unlike the deprecated getAccount blob whose id list was capped).
+                    foreach (var owned in ownedNftTokens)
+                    {
+                        var nftToken = Tokens.GetToken(owned.Symbol, PlatformKind.Phantasma);
+                        if (nftToken == null)
+                        {
+                            missingTokens ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                            missingTokens.Add(owned.Symbol);
+                            continue;
+                        }
+
+                        var nftBalance = await AsyncPhantasma.FromApi<BalanceResult>(
+                            (onSuccess, onError) => phantasmaApi.GetTokenBalance(
+                                owned.Symbol == null ? keys.Address.Text : keys.Address.Text,
+                                owned.Symbol,
+                                DomainSettings.RootChainName,
+                                onSuccess,
+                                onError,
+                                timeout: WebClient.DefaultTimeout,
+                                retries: NetworkRetryPolicy.Retries),
+                            session.Token);
+
+                        var count = ParseTokenAmount(nftBalance?.Amount, 0);
+                        if (count <= 0)
+                        {
+                            // The collection became empty between the page of the index and the
+                            // reading of the balance.
+                            continue;
+                        }
+
+                        balanceMap[owned.Symbol] = new Balance()
+                        {
+                            Symbol = owned.Symbol,
+                            Available = count,
+                            Staked = BigInteger.Zero,
+                            Claimable = BigInteger.Zero,
+                            Chain = nftBalance.Chain,
+                            Decimals = nftToken.Decimals,
+                            Burnable = nftToken.IsBurnable(),
+                            Fungible = false
+                        };
                     }
 
                     var soulDecimals = Tokens.GetTokenDecimals("SOUL", PlatformKind.Phantasma);
                     var kcalDecimals = Tokens.GetTokenDecimals("KCAL", PlatformKind.Phantasma);
 
-                    var stakedAmount = ParseTokenAmount(acc.Stakes.Amount, soulDecimals);
-                    var claimableAmount = ParseTokenAmount(acc.Stakes.Unclaimed, kcalDecimals);
+                    var stakedAmount = ParseTokenAmount(info.Stake.Amount, soulDecimals);
+                    var claimableAmount = ParseTokenAmount(info.Stake.Unclaimed, kcalDecimals);
 
-                    var stakeTimestamp = new Timestamp(acc.Stakes.Time);
+                    var stakeTimestamp = new Timestamp(info.Stake.Time);
 
                     if (stakedAmount > 0)
                     {
@@ -219,8 +290,8 @@ namespace Poltergeist
                     var state = new AccountState()
                     {
                         platform = PlatformKind.Phantasma,
-                        address = acc.Address,
-                        name = acc.Name,
+                        address = info.Address,
+                        name = info.Name,
                         balances = balanceMap.Values.ToArray(),
                         flags = AccountFlags.None
                     };
@@ -231,17 +302,7 @@ namespace Poltergeist
                         state.flags |= AccountFlags.Master;
                     }
 
-                    if (acc.Validator.Equals("Primary") || acc.Validator.Equals("Secondary"))
-                    {
-                        state.flags |= AccountFlags.Validator;
-                    }
-
                     state.stakeTime = stakeTimestamp;
-
-                    state.usedStorage = acc.Storage.Used;
-                    state.availableStorage = acc.Storage.Available;
-                    state.archives = acc.Storage.Archives;
-                    state.avatarData = acc.Storage.Avatar;
 
                     ReportWalletBalance(PlatformKind.Phantasma, state, session);
                     SetBalanceError(PlatformKind.Phantasma, null, session);
@@ -401,5 +462,93 @@ namespace Poltergeist
             ExecuteAsync().Forget(LogTaskException);
         }
 
+        /// <summary>
+        /// Reads every page of a cursor-paginated account endpoint into a single list.
+        /// </summary>
+        /// <remarks>
+        /// The node says that a page is the last one by returning no cursor. It can also return an
+        /// empty page together with a cursor, and that is correct behaviour. The loader of the token
+        /// balances removes staked and non-fungible rows from a raw range of storage, and it can
+        /// drop a whole batch that way.
+        /// The loop therefore follows the cursor and never the number of items a page produced.
+        /// </remarks>
+        /// <param name="what">Names the stream in the log lines emitted when a fetch is cut short.</param>
+        /// <param name="fetchPage">Requests one page for the given cursor ("" for the first page).</param>
+        private static async Task<List<T>> FetchAllPagesAsync<T>(string what, Func<string, Task<CursorPaginatedResult<T[]>>> fetchPage)
+        {
+            var items = new List<T>();
+            var cursor = string.Empty;
+
+            for (var page = 0; page < AccountMaxPages; page++)
+            {
+                var result = await fetchPage(cursor);
+                if (result?.Result != null)
+                {
+                    items.AddRange(result.Result);
+                }
+
+                var nextCursor = result?.Cursor;
+                if (string.IsNullOrEmpty(nextCursor))
+                {
+                    return items;
+                }
+
+                // A cursor that comes back the same means the endpoint is not moving forward.
+                // Reading on would never end.
+                if (string.Equals(nextCursor, cursor, StringComparison.Ordinal))
+                {
+                    Log.WriteWarning($"[Balances] {what}: endpoint returned a repeating cursor, stopped with {items.Count} items - the list may be incomplete.");
+                    return items;
+                }
+
+                cursor = nextCursor;
+            }
+
+            Log.WriteWarning($"[Balances] {what}: stopped at the {AccountMaxPages}-page limit with {items.Count} items - the list may be incomplete.");
+            return items;
+        }
+
+        private Task<List<BalanceResult>> FetchFungibleBalancesAsync(string address, CancellationToken cancellationToken)
+        {
+            return FetchAllPagesAsync<BalanceResult>(
+                "fungible balances",
+                cursor => AsyncPhantasma.FromApi<CursorPaginatedResult<BalanceResult[]>>(
+                    (onSuccess, onError) => phantasmaApi.GetAccountFungibleTokens(
+                        address,
+                        string.Empty,
+                        0,
+                        AccountPageSize,
+                        cursor,
+                        true,
+                        onSuccess,
+                        onError,
+                        timeout: WebClient.DefaultTimeout,
+                        retries: NetworkRetryPolicy.Retries),
+                    cancellationToken));
+        }
+
+        /// <summary>
+        /// Returns the NFT collections in which this address owns at least one item. It reads the
+        /// index the chain keeps for owners, which is a few cheap pages however many items each
+        /// collection holds.
+        /// </summary>
+        private Task<List<TokenResult>> FetchOwnedNftTokensAsync(string address, CancellationToken cancellationToken)
+        {
+            return FetchAllPagesAsync<TokenResult>(
+                "owned NFT tokens",
+                cursor => AsyncPhantasma.FromApi<CursorPaginatedResult<TokenResult[]>>(
+                    (onSuccess, onError) => phantasmaApi.GetAccountOwnedTokens(
+                        address,
+                        string.Empty,
+                        0,
+                        AccountPageSize,
+                        cursor,
+                        true,
+                        onSuccess,
+                        onError,
+                        timeout: WebClient.DefaultTimeout,
+                        retries: NetworkRetryPolicy.Retries),
+                    cancellationToken));
+        }
     }
 }

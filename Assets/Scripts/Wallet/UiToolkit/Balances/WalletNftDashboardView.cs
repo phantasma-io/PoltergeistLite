@@ -1095,7 +1095,19 @@ namespace Poltergeist.UiToolkit.Balances
             }
 
             contractInfoButton.text = isTtrs ? "Online inventory" : "Contract info";
-            sortModeDropdown.style.display = DisplayStyle.Flex;
+
+            // A collection that is only partly loaded is shown in the order the chain stores it.
+            // Sorting or filtering the part that is loaded would say nothing true about the rest,
+            // and it would not say so. The controls are therefore hidden. They come back only for a
+            // collection small enough to be loaded whole.
+            var fullyLoaded = nftSource.AreFullyLoaded(symbol);
+            var controlsDisplay = fullyLoaded ? DisplayStyle.Flex : DisplayStyle.None;
+            sortModeDropdown.style.display = controlsDisplay;
+            sortDirectionButton.style.display = controlsDisplay;
+            nameFilterField.style.display = controlsDisplay;
+            typeFilterDropdown.style.display = isTtrs && fullyLoaded ? DisplayStyle.Flex : DisplayStyle.None;
+            rarityFilterDropdown.style.display = isTtrs && fullyLoaded ? DisplayStyle.Flex : DisplayStyle.None;
+            mintedFilterDropdown.style.display = controlsDisplay;
 
             var sortChoices = BuildSortChoices(symbol, isTtrs);
             var selectedSort = GetCurrentSortIndex(symbol, sortChoices.Count);
@@ -2010,6 +2022,13 @@ namespace Poltergeist.UiToolkit.Balances
                     nftPresenter.State.GoToLastPage();
                     break;
             }
+
+            // A collection that is loaded on demand reads its pages as the user moves through it.
+            // This call does nothing once the range is already in memory. Jumping to the last page
+            // of a very large collection loads everything up to it, one page at a time, and the
+            // grid fills in as the pages arrive.
+            var state = nftPresenter.State;
+            nftSource.RequestUpTo(currentSymbol, (state.PageNumber + 1) * state.PageSize);
 
             context.ViewState.MarkNftDirty(currentSymbol);
             RefreshView();

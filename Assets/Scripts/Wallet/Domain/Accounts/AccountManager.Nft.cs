@@ -11,6 +11,7 @@ using Poltergeist.Wallet;
 using PhantasmaPhoenix.Core.Extensions;
 using Newtonsoft.Json.Linq;
 using PhantasmaPhoenix.RPC.Models;
+using PhantasmaPhoenix.RPC.Types;
 using PhantasmaPhoenix.Unity.Core;
 using PhantasmaPhoenix.NFT;
 using PhantasmaPhoenix.NFT.Extensions;
@@ -25,342 +26,383 @@ namespace Poltergeist
 {
     public partial class AccountManager
     {
+        // The largest collection the wallet still loads in full. That takes a few pages, and it
+        // keeps every feature that needs the whole set: sorting in the wallet, filters and jumping
+        // straight to a page.
+        // A larger collection is read page by page, on demand, in the order the chain stores it.
+        // No code path may ever walk through a collection of unknown size. That is exactly what
+        // broke the old getAccount record.
+        public const int EagerNftLoadThreshold = 500;
+
+        // The node serves at most 50 items per page when the extended form is requested. That form
+        // carries the properties of each item, which is what the NFT grid draws. One such page
+        // replaces fifty separate getNFT requests.
+        private const uint NftPageSize = 50;
+
+        // The number of extra pages one loading pass may read beyond the minimum it needs. Some
+        // endpoints return short or empty pages and still hand back a cursor.
+        // The walk is limited by what was asked for, so a broken endpoint cannot keep the wallet
+        // reading pages without end.
+        private const int NftPageBudgetSlack = 8;
+
+        /// <summary>Where the walk through one collection's pages stopped, so it can go on.</summary>
+        private sealed class NftPageProgress
+        {
+            public string Cursor = string.Empty;
+            public bool Exhausted;
+            // How many items the walk has to reach. RequestNftsUpTo raises it while a walk runs.
+            public int RequiredCount;
+            public bool WalkerRunning;
+        }
+
+        private readonly Dictionary<(PlatformKind platform, string symbol), NftPageProgress> _nftPageProgress = new();
+
+        /// <summary>
+        /// The number of items the account owns, taken from the balance of the token. It is right
+        /// however large the collection is, and it does not depend on how many are loaded.
+        /// </summary>
+        public int GetNftTotalCount(string symbol)
+        {
+            var normalizedSymbol = NormalizeNftSymbol(symbol);
+            var balance = CurrentState?.balances?.FirstOrDefault(x => string.Equals(x.Symbol, normalizedSymbol, StringComparison.OrdinalIgnoreCase));
+            if (balance == null || balance.Fungible)
+            {
+                return 0;
+            }
+
+            return balance.Available > int.MaxValue ? int.MaxValue : (int)balance.Available;
+        }
+
+        /// <summary>
+        /// True when every owned item of the collection is in memory. That happens when the walk
+        /// reached the last page, or when the number loaded covers the balance. Sorting in the
+        /// wallet and filtering by attribute mean something only then.
+        /// </summary>
+        public bool AreNftsFullyLoaded(string symbol)
+        {
+            var normalizedSymbol = NormalizeNftSymbol(symbol);
+            if (string.IsNullOrEmpty(normalizedSymbol))
+            {
+                return false;
+            }
+
+            var key = (CurrentPlatform, normalizedSymbol);
+            int loaded;
+            lock (_nftCacheLock)
+            {
+                if (_nftPageProgress.TryGetValue(key, out var progress) && progress.Exhausted)
+                {
+                    return true;
+                }
+
+                loaded = _nfts.TryGetValue(key, out var nfts) && nfts != null ? nfts.Count : 0;
+            }
+
+            var total = GetNftTotalCount(normalizedSymbol);
+            return total > 0 && loaded >= total;
+        }
+
+        /// <summary>
+        /// Starts the walk through the collection again, from the first page. A small collection is
+        /// loaded in full, see <see cref="EagerNftLoadThreshold"/>. A large one gets only its first
+        /// page, and the screen asks for more as the user pages through it.
+        /// </summary>
         public void RefreshNft(bool force, string symbol)
         {
-            async Task ExecuteAsync()
+            var normalizedSymbol = NormalizeNftSymbol(symbol);
+            var cacheAddress = CurrentState?.address;
+            if (string.IsNullOrEmpty(normalizedSymbol))
             {
-                var now = DateTime.UtcNow;
-                var session = CaptureAccountSession();
-                var normalizedSymbol = NormalizeNftSymbol(symbol);
-                var cacheAddress = CurrentState?.address;
-                if (string.IsNullOrEmpty(normalizedSymbol))
+                return;
+            }
+
+            Log.Write($"[NFT] RefreshNft start force={force} symbol={symbol} currentPlatform={CurrentPlatform}");
+
+            if (force)
+            {
+                if (normalizedSymbol == "TTRS")
+                    TtrsStore.Clear();
+                else if (normalizedSymbol == "GAME")
+                    GameStore.Clear();
+                else
+                    Cache.ClearDataNode("tokens-" + symbol.ToLower(), Cache.FileType.JSON, cacheAddress);
+
+                NftImages.Clear(symbol);
+            }
+
+            var platforms = CurrentAccount.platforms.Split();
+            foreach (var platform in platforms)
+            {
+                if (platform != PlatformKind.Phantasma)
+                {
+                    continue;
+                }
+
+                // A refresh restarts the walk: fresh cursor, fresh list. The in-memory list is
+                // replaced page by page (publish-per-page keeps the grid responsive), so newly
+                // minted or transferred instances are picked up without a separate diff pass.
+                lock (_nftCacheLock)
+                {
+                    _nftPageProgress[(platform, normalizedSymbol)] = new NftPageProgress();
+                    _nfts[(platform, normalizedSymbol)] = new List<TokenDataResult>();
+                    _roms[(platform, normalizedSymbol)] = new Dictionary<string, IRom>();
+                }
+
+                SetNftDescriptionsLoaded(platform, normalizedSymbol, false);
+
+                var total = GetNftTotalCount(normalizedSymbol);
+                var target = total <= EagerNftLoadThreshold ? total : (int)NftPageSize;
+                RequestNftsUpTo(normalizedSymbol, Math.Max(target, 1));
+            }
+        }
+
+        /// <summary>
+        /// Loads at least <paramref name="requiredCount"/> items of the collection, and reads as
+        /// many pages as that takes. The NFT screen calls it when the user pages past what is in
+        /// memory. Calling it again while a walk runs is safe, because that only raises the number
+        /// the walk has to reach.
+        /// </summary>
+        public void RequestNftsUpTo(string symbol, int requiredCount)
+        {
+            var normalizedSymbol = NormalizeNftSymbol(symbol);
+            if (string.IsNullOrEmpty(normalizedSymbol) || requiredCount <= 0)
+            {
+                return;
+            }
+
+            var platform = CurrentPlatform;
+            if (platform != PlatformKind.Phantasma)
+            {
+                return;
+            }
+
+            var key = (platform, normalizedSymbol);
+            NftPageProgress progress;
+            lock (_nftCacheLock)
+            {
+                if (!_nftPageProgress.TryGetValue(key, out progress))
+                {
+                    progress = new NftPageProgress();
+                    _nftPageProgress[key] = progress;
+                }
+
+                if (progress.RequiredCount < requiredCount)
+                {
+                    progress.RequiredCount = requiredCount;
+                }
+
+                if (progress.WalkerRunning || progress.Exhausted)
                 {
                     return;
                 }
 
-                Log.Write($"[NFT] RefreshNft start force={force} symbol={symbol} currentPlatform={CurrentPlatform}"); //TODO Check if still needed once refactoring is over
+                progress.WalkerRunning = true;
+            }
 
-                if (force)
+            var session = CaptureAccountSession();
+            var nftSessionId = AdvanceNftSession(platform, normalizedSymbol);
+            WalkNftPagesAsync(platform, normalizedSymbol, progress, session, nftSessionId).Forget(LogTaskException);
+        }
+
+        /// <summary>
+        /// Reads pages in the extended form, starting from the stored cursor. It stops when it has
+        /// enough items or when the collection ends, and it publishes what it has after every page.
+        /// </summary>
+        private async Task WalkNftPagesAsync(PlatformKind platform, string normalizedSymbol, NftPageProgress progress, AccountSession session, long nftSessionId)
+        {
+            var address = CurrentState?.address;
+            if (string.IsNullOrEmpty(address))
+            {
+                lock (_nftCacheLock) { progress.WalkerRunning = false; }
+                return;
+            }
+
+            BeginNftRefresh(platform, normalizedSymbol);
+            NftsRefreshStarted?.Invoke(platform, normalizedSymbol);
+            var key = (platform, normalizedSymbol);
+
+            try
+            {
+                if (!Tokens.GetToken(normalizedSymbol, platform, out var tokenInfo) || tokenInfo.IsFungible())
                 {
-                    // On force refresh we clear NFT symbol's cache.
-                    if (normalizedSymbol == "TTRS")
-                        TtrsStore.Clear();
-                    else if (normalizedSymbol == "GAME")
-                        GameStore.Clear();
-                    else
-                        Cache.ClearDataNode("tokens-" + symbol.ToLower(), Cache.FileType.JSON, cacheAddress);
-
-                    NftImages.Clear(symbol);
+                    return;
                 }
 
-                var platforms = CurrentAccount.platforms.Split();
-
-                foreach (var platform in platforms)
+                var pageBudget = NftPageBudgetSlack;
+                lock (_nftCacheLock)
                 {
-                    var nftSessionId = AdvanceNftSession(platform, normalizedSymbol);
+                    pageBudget += (int)((progress.RequiredCount + NftPageSize - 1) / NftPageSize);
+                }
+
+                while (true)
+                {
+                    string cursor;
+                    int loadedCount;
+                    lock (_nftCacheLock)
+                    {
+                        if (progress.Exhausted)
+                        {
+                            break;
+                        }
+
+                        loadedCount = _nfts.TryGetValue(key, out var loadedList) && loadedList != null ? loadedList.Count : 0;
+                        if (loadedCount >= progress.RequiredCount)
+                        {
+                            break;
+                        }
+
+                        cursor = progress.Cursor;
+                    }
+
+                    if (pageBudget-- <= 0)
+                    {
+                        Log.WriteWarning($"[NFT] {normalizedSymbol}: page budget exhausted with {loadedCount} items loaded - endpoint keeps returning short pages.");
+                        break;
+                    }
+
+                    var page = await AsyncPhantasma.FromApi<CursorPaginatedResult<TokenDataResult[]>>(
+                        (onSuccess, onError) => phantasmaApi.GetAccountNFTs(
+                            address,
+                            normalizedSymbol,
+                            0,
+                            0,
+                            NftPageSize,
+                            cursor,
+                            true,
+                            true,
+                            onSuccess,
+                            onError,
+                            timeout: WebClient.DefaultTimeout,
+                            retries: NetworkRetryPolicy.Retries),
+                        session.Token);
+
                     if (!IsNftRequestCurrent(session, platform, normalizedSymbol, nftSessionId))
                     {
                         return;
                     }
 
-                    var refreshStarted = false;
-                    var currentState = CurrentState;
-                    if (currentState == null)
-                    {
-                        if (IsNftRequestCurrent(session, platform, normalizedSymbol, nftSessionId))
-                        {
-                            ReportWalletNft(platform, symbol, session);
-                        }
-                        continue;
-                    }
-
-                    BeginNftRefresh(platform, normalizedSymbol);
-                    refreshStarted = true;
-                    NftsRefreshStarted?.Invoke(platform, symbol);
-
-                    var nftKey = (platform, normalizedSymbol);
-                    List<TokenDataResult> cachedNfts = null;
-                    Dictionary<string, IRom> cachedRoms = null;
+                    var items = page?.Result ?? Array.Empty<TokenDataResult>();
+                    var newIds = new List<string>(items.Length);
                     lock (_nftCacheLock)
                     {
-                        _nfts.TryGetValue(nftKey, out cachedNfts);
-                        _roms.TryGetValue(nftKey, out cachedRoms);
+                        var list = _nfts.TryGetValue(key, out var existing) && existing != null ? existing : new List<TokenDataResult>();
+                        var roms = _roms.TryGetValue(key, out var existingRoms) && existingRoms != null ? existingRoms : new Dictionary<string, IRom>();
+
+                        foreach (var item in items)
+                        {
+                            if (item == null || string.IsNullOrEmpty(item.Id))
+                            {
+                                continue;
+                            }
+
+                            var idx = list.FindIndex(x => string.Equals(x.Id, item.Id, StringComparison.OrdinalIgnoreCase));
+                            if (idx >= 0)
+                            {
+                                list[idx] = item;
+                            }
+                            else
+                            {
+                                // Adding at the end keeps the order the chain stores the items in.
+                                // That is the order a partly loaded collection is shown in.
+                                list.Add(item);
+                                newIds.Add(item.Id);
+                            }
+
+                            roms[item.Id] = item.ParseRom(normalizedSymbol);
+                        }
+
+                        _nfts[key] = list;
+                        _roms[key] = roms;
+
+                        var nextCursor = page?.Cursor;
+                        if (string.IsNullOrEmpty(nextCursor))
+                        {
+                            progress.Exhausted = true;
+                        }
+                        else if (string.Equals(nextCursor, progress.Cursor, StringComparison.Ordinal))
+                        {
+                            // A cursor that comes back the same means the endpoint is not moving
+                            // forward. Reading on would never end against a broken endpoint, or
+                            // against one that is hostile.
+                            Log.WriteWarning($"[NFT] {normalizedSymbol}: endpoint returned a repeating cursor, stopped with {list.Count} items.");
+                            progress.Exhausted = true;
+                        }
+                        else
+                        {
+                            progress.Cursor = nextCursor;
+                        }
                     }
 
-                    var workingNfts = cachedNfts != null
-                        ? new List<TokenDataResult>(cachedNfts)
-                        : new List<TokenDataResult>();
-
-                    var workingRoms = cachedRoms != null
-                        ? new Dictionary<string, IRom>(cachedRoms)
-                        : new Dictionary<string, IRom>();
-
-                    var hasBalanceData = currentState.balances != null;
-                    var balanceEntries = hasBalanceData
-                        ? currentState.balances.Where(x => string.Equals(x.Symbol, normalizedSymbol, StringComparison.OrdinalIgnoreCase)).ToList()
-                        : new List<Balance>();
-                    var targetIds = new HashSet<string>(balanceEntries.SelectMany(x => x.Ids ?? Array.Empty<string>()), StringComparer.OrdinalIgnoreCase);
-
-                    // Progressive updates only when there is no cached list for this (platform, symbol).
-                    // This avoids flicker when cached data exists, but keeps the UI responsive when the list would be empty for a long time.
-                    var progressEligible = (cachedNfts == null || cachedNfts.Count == 0) && targetIds.Count > 0;
-                    var progressBatchSize = 5;
-                    var progressInterval = TimeSpan.FromMilliseconds(250);
-                    var lastProgressAt = DateTime.UtcNow;
-                    var pendingProgress = 0;
-
-                    void PublishProgress(bool force = false)
+                    // The extra data and the images are fetched for the items of this page alone,
+                    // never for the whole collection.
+                    if (newIds.Count > 0)
                     {
-                        if (!progressEligible)
+                        if (normalizedSymbol == "TTRS")
                         {
-                            return;
+                            await TtrsStore.LoadStoreNftAsync(newIds.ToArray(), (item) =>
+                                {
+                                    NftImages.DownloadImageAsync(normalizedSymbol, item.item_info.image_url, item.id, session.Token).Forget(LogTaskException);
+                                }, session.Token);
+                        }
+                        else if (normalizedSymbol == "GAME")
+                        {
+                            await GameStore.LoadStoreNftAsync(newIds.ToArray(), (item) =>
+                                {
+                                    NftImages.DownloadImageAsync(normalizedSymbol, item.parsed_rom.img_url, item.ID, session.Token).Forget(LogTaskException);
+                                }, session.Token);
+                        }
+                        else
+                        {
+                            foreach (var item in items)
+                            {
+                                if (item != null && !string.IsNullOrEmpty(item.Id))
+                                {
+                                    NftImages.DownloadImageAsync(normalizedSymbol, item.GetPropertyValue("ImageURL"), item.Id, session.Token).Forget(LogTaskException);
+                                }
+                            }
                         }
 
                         if (!IsNftRequestCurrent(session, platform, normalizedSymbol, nftSessionId))
                         {
                             return;
                         }
-
-                        pendingProgress++;
-                        var now = DateTime.UtcNow;
-                        if (!force && pendingProgress < progressBatchSize && now - lastProgressAt < progressInterval)
-                        {
-                            return;
-                        }
-
-                        pendingProgress = 0;
-                        lastProgressAt = now;
-
-                        lock (_nftCacheLock)
-                        {
-                            _nfts[nftKey] = new List<TokenDataResult>(workingNfts);
-                            _roms[nftKey] = new Dictionary<string, IRom>(workingRoms);
-                        }
-
-                        ReportWalletNft(platform, symbol, session, log: false);
                     }
 
-                    void UpsertNft(TokenDataResult tokenData)
-                    {
-                        if (tokenData == null || string.IsNullOrEmpty(tokenData.Id))
-                        {
-                            return;
-                        }
+                    ReportWalletNft(platform, normalizedSymbol, session, log: false);
+                }
 
-                        var idx = workingNfts.FindIndex(x => string.Equals(x.Id, tokenData.Id, StringComparison.OrdinalIgnoreCase));
-                        if (idx >= 0)
-                        {
-                            workingNfts[idx] = tokenData;
-                        }
-                        else
-                        {
-                            workingNfts.Add(tokenData);
-                        }
-
-                        PublishProgress();
-                    }
-
-                    void UpsertRom(string tokenId, IRom rom)
-                    {
-                        if (string.IsNullOrEmpty(tokenId))
-                        {
-                            return;
-                        }
-
-                        workingRoms[tokenId] = rom;
-                    }
-
-                    try
-                    {
-                        if (Tokens.GetToken(symbol, platform, out var tokenInfo))
-                        {
-                            switch (platform)
-                            {
-                                case PlatformKind.Phantasma:
-                                    {
-                                        if (tokenInfo.IsFungible())
-                                        {
-                                            break;
-                                        }
-
-                                        var cache = Cache.GetTokenCache("tokens-" + symbol.ToLower(), Cache.FileType.JSON, 0, currentState.address);
-                                        if (cache == null)
-                                        {
-                                            cache = Array.Empty<TokenDataResult>();
-                                        }
-
-                                        Log.Write("Getting NFTs...");
-                                        foreach (var balanceEntry in balanceEntries)
-                                        {
-                                            SetNftDescriptionsLoaded(platform, normalizedSymbol, false);
-                                            var loadedTokenCounter = 0;
-                                            var ids = balanceEntry.Ids ?? Array.Empty<string>();
-
-                                            foreach (var id in ids)
-                                            {
-                                                var tokenData = Cache.FindTokenData(cache, id);
-
-                                                if (tokenData != null)
-                                                {
-                                                    loadedTokenCounter++;
-
-                                                    var rom = tokenData.ParseRom(symbol);
-                                                    UpsertRom(tokenData.Id, rom);
-                                                    var (hasError, error) = rom.HasParsingError();
-                                                    if (rom.IsEmpty())
-                                                    {
-                                                        Log.Write($"ROM is null or empty");
-                                                    }
-                                                    else if (hasError)
-                                                    {
-                                                        Log.Write(error);
-                                                    }
-
-                                                    UpsertNft(tokenData);
-
-                                                    NftImages.DownloadImageAsync(symbol, tokenData.GetPropertyValue("ImageURL"), id, session.Token).Forget(LogTaskException);
-                                                }
-                                                else if (normalizedSymbol == "TTRS")
-                                                {
-                                                    loadedTokenCounter++;
-
-                                                    var tokenData2 = workingNfts.FirstOrDefault(x => string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase)) ?? new TokenDataResult { Id = id };
-                                                    UpsertNft(tokenData2);
-                                                }
-                                                else
-                                                {
-                                                    try
-                                                    {
-                                                        if (progressEligible)
-                                                        {
-                                                            // Insert a placeholder immediately so the list can start showing progress.
-                                                            UpsertNft(new TokenDataResult { Id = id });
-                                                        }
-
-                                                        var tokenData2 = await AsyncPhantasma.FromApi<TokenDataResult>(
-                                                            (onSuccess, onError) => phantasmaApi.GetNFT(
-                                                                symbol,
-                                                                id,
-                                                                true,
-                                                                onSuccess,
-                                                                onError,
-                                                                timeout: WebClient.DefaultTimeout,
-                                                                retries: NetworkRetryPolicy.Retries),
-                                                            session.Token);
-                                                        if (!IsNftRequestCurrent(session, platform, normalizedSymbol, nftSessionId))
-                                                        {
-                                                            return;
-                                                        }
-                                                        var rom = tokenData2.ParseRom(symbol);
-                                                        UpsertRom(id, rom);
-                                                        var (hasError, error) = rom.HasParsingError();
-                                                        if (rom.IsEmpty())
-                                                        {
-                                                            Log.Write($"ROM is null or empty");
-                                                        }
-                                                        else if (hasError)
-                                                        {
-                                                            Log.Write(error);
-                                                        }
-
-                                                        NftImages.DownloadImageAsync(symbol, tokenData2.GetPropertyValue("ImageURL"), id, session.Token).Forget(LogTaskException);
-
-                                                        loadedTokenCounter++;
-
-                                                        UpsertNft(tokenData2);
-                                                        cache = cache.Where(x => !string.Equals(x.Id, id, StringComparison.OrdinalIgnoreCase)).Append(tokenData2).ToArray();
-                                                    }
-                                                    catch (PhantasmaRequestException ex)
-                                                    {
-                                                        loadedTokenCounter++;
-                                                        Log.Write($"NFT loading error for {symbol}/{id}: {ex.Message}");
-                                                    }
-                                                }
-                                            }
-
-                                            PublishProgress(force: true);
-
-                                            if (ids.Length > 0 && loadedTokenCounter == ids.Length)
-                                            {
-                                                Cache.SaveTokenDatas("tokens-" + symbol.ToLower(), Cache.FileType.JSON, cache, currentState.address);
-
-                                                if (symbol != "TTRS")
-                                                {
-                                                    SetNftDescriptionsLoaded(platform, normalizedSymbol, true);
-                                                }
-                                            }
-
-                                            if (ids.Length > 0)
-                                            {
-                                                if (normalizedSymbol == "TTRS")
-                                                {
-                                                    await TtrsStore.LoadStoreNftAsync(ids, (item) =>
-                                                        {
-                                                            NftImages.DownloadImageAsync(symbol, item.item_info.image_url, item.id, session.Token).Forget(LogTaskException);
-                                                        }, session.Token);
-                                                    if (!IsNftRequestCurrent(session, platform, normalizedSymbol, nftSessionId))
-                                                    {
-                                                        return;
-                                                    }
-
-                                                    SetNftDescriptionsLoaded(platform, normalizedSymbol, true);
-                                                    PublishProgress(force: true);
-                                                }
-                                                else if (normalizedSymbol == "GAME")
-                                                {
-                                                    await GameStore.LoadStoreNftAsync(ids, (item) =>
-                                                        {
-                                                            NftImages.DownloadImageAsync(symbol, item.parsed_rom.img_url, item.ID, session.Token).Forget(LogTaskException);
-                                                        }, session.Token);
-                                                    if (!IsNftRequestCurrent(session, platform, normalizedSymbol, nftSessionId))
-                                                    {
-                                                        return;
-                                                    }
-
-                                                    SetNftDescriptionsLoaded(platform, normalizedSymbol, true);
-                                                    PublishProgress(force: true);
-                                                }
-                                            }
-                                        }
-                                    }
-                                    break;
-
-                                default:
-                                    break;
-                            }
-                        }
-                    }
-                    finally
-                    {
-                        if (refreshStarted)
-                        {
-                            EndNftRefresh(platform, normalizedSymbol);
-                        }
-
-                        if (IsNftRequestCurrent(session, platform, normalizedSymbol, nftSessionId))
-                        {
-                            if (hasBalanceData)
-                            {
-                                workingNfts.RemoveAll(x => x == null || string.IsNullOrEmpty(x.Id) || !targetIds.Contains(x.Id));
-                                var staleRomIds = workingRoms.Keys.Where(id => !targetIds.Contains(id)).ToList();
-                                foreach (var stale in staleRomIds)
-                                {
-                                    workingRoms.Remove(stale);
-                                }
-                            }
-
-                            lock (_nftCacheLock)
-                            {
-                                _nfts[nftKey] = workingNfts;
-                                _roms[nftKey] = workingRoms;
-                            }
-                            ReportWalletNft(platform, symbol, session);
-                        }
-                    }
+                // Sorting by attribute means something only when the whole set is loaded. This flag
+                // also decides whether the sort controls on the NFT screen are usable.
+                if (AreNftsFullyLoaded(normalizedSymbol))
+                {
+                    SetNftDescriptionsLoaded(platform, normalizedSymbol, true);
                 }
             }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (PhantasmaRequestException ex)
+            {
+                Log.WriteWarning($"[NFT] {normalizedSymbol}: page fetch failed: {ex.Message}");
+                RotateRpcOnWebError(ex);
+            }
+            catch (Exception ex)
+            {
+                Log.WriteWarning($"[NFT] {normalizedSymbol}: unexpected error: {ex}");
+            }
+            finally
+            {
+                lock (_nftCacheLock)
+                {
+                    progress.WalkerRunning = false;
+                }
 
-            ExecuteAsync().Forget(LogTaskException);
+                EndNftRefresh(platform, normalizedSymbol);
+                if (IsNftRequestCurrent(session, platform, normalizedSymbol, nftSessionId))
+                {
+                    ReportWalletNft(platform, normalizedSymbol, session);
+                }
+            }
         }
 
         public void ResetNftsSorting()

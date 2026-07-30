@@ -43,6 +43,12 @@ namespace Poltergeist
             {
                 try
                 {
+                    // This breaks the rule about not calling deprecated RPC, on purpose. The node
+                    // marks the extended flag as deprecated. On the current node it is still the
+                    // only thing that fills TokenResult.Metadata, and TokenIconCache takes every
+                    // token icon out of that field. Dropping the flag would remove all token icons
+                    // without any error.
+                    // Remove it once the RPC serves the token metadata without it.
                     return await AsyncPhantasma.FromApi<TokenResult[]>(
                         (onSuccess, onError) => phantasmaApi.GetTokens(true, onSuccess, onError, 10, NetworkRetryPolicy.Retries),
                         cancellationToken);
