@@ -97,8 +97,6 @@ namespace Poltergeist
 
         public const string NexusKindTag = "settings.nexus.kind";
         public const string CurrencyTag = "settings.currency";
-        public const string GasPriceTag = "settings.fee.price";
-        public const string GasLimitTag = "settings.fee.limit";
 
         public const string LogLevelTag = "log.level";
         public const string LogOverwriteModeTag = "log.overwrite.mode";
@@ -125,8 +123,6 @@ namespace Poltergeist
         public const string ShowUnstableToolsTag = "unstable.tools.visible";
         public const string LastShownInformationScreenTag = "last.shown.information.screen";
         public const string UseVmTransactionsTag = "use.vm.transactions";
-        public const string ScriptlessMaxGasTag = "scriptless.max.gas";
-        public const string ScriptlessMaxDataTag = "scriptless.max.data";
         public const string BalanceDisplayThresholdTag = "balance.display.threshold";
         public const string BalanceDisplayPrecisionTag = "balance.display.precision";
         public const string LogFolderPathTag = "log.folder.path";
@@ -137,8 +133,6 @@ namespace Poltergeist
         public string phantasmaPoaUrl;
         public string nexusName;
         public string currency;
-        public BigInteger feePrice;
-        public BigInteger feeLimit;
         public bool settingRequireReconfiguration = false;
         public NexusKind nexusKind;
         public Log.Level logLevel;
@@ -159,8 +153,6 @@ namespace Poltergeist
         public bool showUnstableTools;
         public int lastShownInformationScreen;
         public bool useVmTransactions;
-        public BigInteger scriptlessMaxGas;
-        public BigInteger scriptlessMaxData;
         public decimal balanceDisplayThreshold;
         public int balanceDisplayPrecision;
         public string logFolderPath;
@@ -172,8 +164,6 @@ namespace Poltergeist
                 "Phantasma Explorer: " + this.phantasmaExplorer + "\n" +
                 "Phantasma NFT Explorer: " + this.phantasmaNftExplorer + "\n" +
                 "Phantasma POA URL: " + this.phantasmaPoaUrl + "\n" +
-                "Fee price: " + this.feePrice + "\n" +
-                "Fee limit: " + this.feeLimit + "\n" +
                 "Nexus name: " + this.nexusName + "\n" +
                 "Currency: " + this.currency + "\n" +
                 "UI framerate: " + this.uiFramerate + "\n" +
@@ -190,8 +180,6 @@ namespace Poltergeist
                 "Developer mode (no validation): " + this.devMode_NoValidation + "\n" +
                 "Show unstable tools: " + this.showUnstableTools + "\n" +
                 "Use VM transactions: " + this.useVmTransactions + "\n" +
-                "Scriptless max gas: " + this.scriptlessMaxGas + "\n" +
-                "Scriptless max data: " + this.scriptlessMaxData + "\n" +
                 "Balance min: " + this.balanceDisplayThreshold + "\n" +
                 "Balance precision: " + this.balanceDisplayPrecision + "\n" +
                 "Log folder: " + (string.IsNullOrWhiteSpace(this.logFolderPath) ? "<default>" : this.logFolderPath);
@@ -212,6 +200,15 @@ namespace Poltergeist
         public void Load()
         {
             Log.Write("Settings: Loading...");
+
+            // The fee settings the user could tune by hand are gone, because fees are now priced
+            // from the gas config of the chain. Installations that had them still keep their last
+            // values. The keys are dropped here, so that an export and import, or a future setting
+            // with the same name, cannot bring them back.
+            PlayerPrefs.DeleteKey("settings.fee.price");
+            PlayerPrefs.DeleteKey("settings.fee.limit");
+            PlayerPrefs.DeleteKey("scriptless.max.gas");
+            PlayerPrefs.DeleteKey("scriptless.max.data");
 
             var nexusKind = PlayerPrefs.GetString(NexusKindTag, NexusKind.Main_Net.ToString());
             if (!Enum.TryParse<NexusKind>(nexusKind, true, out this.nexusKind))
@@ -251,18 +248,6 @@ namespace Poltergeist
             if (balanceDisplayPrecision < 0 || balanceDisplayPrecision > 18)
             {
                 balanceDisplayPrecision = defaultBalancePrecision;
-            }
-
-            var defaultGasPrice = 100000;
-            if (!BigInteger.TryParse(PlayerPrefs.GetString(GasPriceTag, defaultGasPrice.ToString()), out feePrice))
-            {
-                this.feePrice = defaultGasPrice;
-            }
-
-            var defaultGasLimit = 21000;
-            if (!BigInteger.TryParse(PlayerPrefs.GetString(GasLimitTag, defaultGasLimit.ToString()), out feeLimit))
-            {
-                this.feeLimit = defaultGasLimit;
             }
 
             this.uiFramerate = PlayerPrefs.GetInt(UiFramerateTag, -1);
@@ -309,16 +294,6 @@ namespace Poltergeist
             this.lastShownInformationScreen = PlayerPrefs.GetInt(LastShownInformationScreenTag, 0);
 
             this.useVmTransactions = PlayerPrefs.GetInt(UseVmTransactionsTag, 0) != 0;
-
-            var defaultMaxGas = 10000000;
-            if (!BigInteger.TryParse(PlayerPrefs.GetString(ScriptlessMaxGasTag, defaultMaxGas.ToString()), out scriptlessMaxGas))
-            {
-            }
-
-            var defaultMaxData = 1000;
-            if (!BigInteger.TryParse(PlayerPrefs.GetString(ScriptlessMaxDataTag, defaultMaxData.ToString()), out scriptlessMaxData))
-            {
-            }
 
             Log.Write("Settings: Load: " + ToString());
         }
@@ -446,8 +421,6 @@ namespace Poltergeist
             PlayerPrefs.SetString(PhantasmaExplorerTag, this.phantasmaExplorer);
             PlayerPrefs.SetString(PhantasmaNftExplorerTag, this.phantasmaNftExplorer);
             PlayerPrefs.SetString(PhantasmaPoaUrlTag, this.phantasmaPoaUrl);
-            PlayerPrefs.SetString(GasPriceTag, this.feePrice.ToString());
-            PlayerPrefs.SetString(GasLimitTag, this.feeLimit.ToString());
 
             PlayerPrefs.SetString(NexusNameTag, this.nexusName);
             PlayerPrefs.SetString(CurrencyTag, this.currency);
@@ -468,8 +441,6 @@ namespace Poltergeist
             PlayerPrefs.SetInt(ShowUnstableToolsTag, this.showUnstableTools ? 1 : 0);
 
             PlayerPrefs.SetInt(UseVmTransactionsTag, this.useVmTransactions ? 1 : 0);
-            PlayerPrefs.SetString(ScriptlessMaxGasTag, this.scriptlessMaxGas.ToString());
-            PlayerPrefs.SetString(ScriptlessMaxDataTag, this.scriptlessMaxData.ToString());
             PlayerPrefs.Save();
 
             Log.Write("Settings: Save: " + ToString());

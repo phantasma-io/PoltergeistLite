@@ -65,16 +65,12 @@ namespace Poltergeist.UiToolkit.Settings
         private TextField nftExplorerUrlField;
         private TextField poaUrlField;
         private TextField nexusNameField;
-        private TextField feePriceField;
-        private TextField feeLimitField;
         private TextField balanceThresholdField;
         private TextField balancePrecisionField;
         private TextField framerateField;
         private TextField uiScaleMultiplierField;
         private TextField windowWidthField;
         private TextField windowHeightField;
-        private TextField scriptlessGasField;
-        private TextField scriptlessDataField;
         private Toggle devModeToggle;
         private Toggle devNoValidationToggle;
         private Toggle useVmTransactionsToggle;
@@ -89,8 +85,6 @@ namespace Poltergeist.UiToolkit.Settings
         private VisualElement devNoValidationRow;
         private VisualElement useVmTransactionsRow;
         private VisualElement showUnstableToolsRow;
-        private VisualElement scriptlessGasRow;
-        private VisualElement scriptlessDataRow;
         private Button deleteEverythingButton;
         private Button stakingInfoButton;
         private Button addressInfoButton;
@@ -104,7 +98,6 @@ namespace Poltergeist.UiToolkit.Settings
         private string activeTabKey;
         private VisualElement generalSection;
         private VisualElement endpointsSection;
-        private VisualElement feesSection;
         private VisualElement performanceSection;
         private VisualElement advancedSection;
         private VisualElement actionsContainer;
@@ -447,18 +440,6 @@ namespace Poltergeist.UiToolkit.Settings
             AddTabSection("chain", "Chain", endpointsSection);
             AddTabSection("general", "General", generalSection);
 
-            feesSection = WalletUiFormFactory.CreateFormSection(string.Empty);
-            feePriceField = WalletUiFormFactory.CreateTextField("Phantasma fee price", string.Empty, value => OnChanged(() => presenter.SetFeePrice(value)));
-            feeLimitField = WalletUiFormFactory.CreateTextField("Phantasma fee limit", string.Empty, value => OnChanged(() => presenter.SetFeeLimit(value)));
-            feesSection.Add(WalletUiFormFactory.CreateLabeledRow("Phantasma fee price", feePriceField));
-            feesSection.Add(WalletUiFormFactory.CreateLabeledRow("Phantasma fee limit", feeLimitField));
-            scriptlessGasField = WalletUiFormFactory.CreateTextField("Scriptless max gas", string.Empty, value => OnChanged(() => presenter.SetScriptlessMaxGas(value)));
-            scriptlessDataField = WalletUiFormFactory.CreateTextField("Scriptless max data", string.Empty, value => OnChanged(() => presenter.SetScriptlessMaxData(value)));
-            scriptlessGasRow = WalletUiFormFactory.CreateLabeledRow("Scriptless max gas", scriptlessGasField);
-            scriptlessDataRow = WalletUiFormFactory.CreateLabeledRow("Scriptless max data", scriptlessDataField);
-            feesSection.Add(scriptlessGasRow);
-            feesSection.Add(scriptlessDataRow);
-            AddTabSection("fees", "Fees", feesSection);
 
             performanceSection = WalletUiFormFactory.CreateFormSection(string.Empty);
             framerateField = WalletUiFormFactory.CreateTextField("UI framerate (-1 for default)", string.Empty, value => OnChanged(() => presenter.SetUiFramerate(value)));
@@ -589,7 +570,6 @@ namespace Poltergeist.UiToolkit.Settings
 
             HideChildrenAfterFirstField(generalSection);
             HideElement(endpointsSection);
-            HideElement(feesSection);
             HideElement(performanceSection);
             HideElement(advancedSection);
             MakeFirstFieldInline(generalSection);
@@ -800,16 +780,12 @@ namespace Poltergeist.UiToolkit.Settings
             poaUrlField.value = snapshot.PhantasmaPoaUrl ?? string.Empty;
             nexusNameField.value = snapshot.NexusName ?? string.Empty;
 
-            feePriceField.value = snapshot.FeePriceText ?? string.Empty;
-            feeLimitField.value = snapshot.FeeLimitText ?? string.Empty;
             balanceThresholdField.value = snapshot.BalanceDisplayThresholdText ?? string.Empty;
             balancePrecisionField.value = snapshot.BalanceDisplayPrecisionText ?? string.Empty;
             framerateField.value = snapshot.UiFramerateText ?? string.Empty;
             uiScaleMultiplierField.value = snapshot.UiScaleMultiplierText ?? string.Empty;
             windowWidthField.value = snapshot.InitialWindowWidthText ?? string.Empty;
             windowHeightField.value = snapshot.InitialWindowHeightText ?? string.Empty;
-            scriptlessGasField.value = snapshot.ScriptlessMaxGasText ?? string.Empty;
-            scriptlessDataField.value = snapshot.ScriptlessMaxDataText ?? string.Empty;
 
             logOverwriteToggle.value = snapshot.LogOverwriteMode;
             devModeToggle.value = snapshot.DevMode;
@@ -898,16 +874,6 @@ namespace Poltergeist.UiToolkit.Settings
             if (showUnstableToolsRow != null)
             {
                 showUnstableToolsRow.style.display = devMode ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-
-            if (scriptlessGasRow != null)
-            {
-                scriptlessGasRow.style.display = devMode ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-
-            if (scriptlessDataRow != null)
-            {
-                scriptlessDataRow.style.display = devMode ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
             if (devToolsSection != null)
@@ -1434,7 +1400,6 @@ namespace Poltergeist.UiToolkit.Settings
                   .Append($" sectionsH=(")
                   .Append($"gen:{(generalSection?.layout.height ?? 0f):F1},")
                   .Append($"endp:{(endpointsSection?.layout.height ?? 0f):F1},")
-                  .Append($"fees:{(feesSection?.layout.height ?? 0f):F1},")
                   .Append($"perf:{(performanceSection?.layout.height ?? 0f):F1},")
                   .Append($"adv:{(advancedSection?.layout.height ?? 0f):F1})")
                   .Append($" actionsH={(actionsContainer?.layout.height ?? 0f):F1}")

@@ -163,24 +163,6 @@ namespace Poltergeist.Wallet
             GetSettings().nexusName = value;
         }
 
-        public void SetFeePrice(string value)
-        {
-            var settings = GetSettings();
-            if (BigInteger.TryParse(value, out var parsed))
-            {
-                settings.feePrice = parsed;
-            }
-        }
-
-        public void SetFeeLimit(string value)
-        {
-            var settings = GetSettings();
-            if (BigInteger.TryParse(value, out var parsed))
-            {
-                settings.feeLimit = parsed;
-            }
-        }
-
         public void SetBalanceDisplayThreshold(string value)
         {
             var settings = GetSettings();
@@ -274,24 +256,6 @@ namespace Poltergeist.Wallet
         public void SetUseVmTransactions(bool value)
         {
             GetSettings().useVmTransactions = value;
-        }
-
-        public void SetScriptlessMaxGas(string value)
-        {
-            var settings = GetSettings();
-            if (BigInteger.TryParse(value, out var parsed))
-            {
-                settings.scriptlessMaxGas = parsed;
-            }
-        }
-
-        public void SetScriptlessMaxData(string value)
-        {
-            var settings = GetSettings();
-            if (BigInteger.TryParse(value, out var parsed))
-            {
-                settings.scriptlessMaxData = parsed;
-            }
         }
 
         private Settings GetSettings()

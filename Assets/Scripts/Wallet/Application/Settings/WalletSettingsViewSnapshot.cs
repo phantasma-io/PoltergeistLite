@@ -68,15 +68,11 @@ namespace Poltergeist.Wallet
             PhantasmaNftExplorerUrl = settings.phantasmaNftExplorer;
             PhantasmaPoaUrl = settings.phantasmaPoaUrl;
 
-            FeePriceText = settings.feePrice.ToString();
-            FeeLimitText = settings.feeLimit.ToString();
             BalanceDisplayThresholdText = settings.balanceDisplayThreshold.ToString(CultureInfo.InvariantCulture);
             BalanceDisplayPrecisionText = settings.balanceDisplayPrecision.ToString();
             UiFramerateText = settings.uiFramerate.ToString();
             InitialWindowWidthText = settings.initialWindowWidth.ToString();
             InitialWindowHeightText = settings.initialWindowHeight.ToString();
-            ScriptlessMaxGasText = settings.scriptlessMaxGas.ToString();
-            ScriptlessMaxDataText = settings.scriptlessMaxData.ToString();
 
             DevMode = settings.devMode;
             DevModeNoValidation = settings.devMode_NoValidation;
@@ -122,15 +118,11 @@ namespace Poltergeist.Wallet
         public string PhantasmaNftExplorerUrl { get; }
         public string PhantasmaPoaUrl { get; }
 
-        public string FeePriceText { get; }
-        public string FeeLimitText { get; }
         public string BalanceDisplayThresholdText { get; }
         public string BalanceDisplayPrecisionText { get; }
         public string UiFramerateText { get; }
         public string InitialWindowWidthText { get; }
         public string InitialWindowHeightText { get; }
-        public string ScriptlessMaxGasText { get; }
-        public string ScriptlessMaxDataText { get; }
 
         public bool DevMode { get; }
         public bool DevModeNoValidation { get; }

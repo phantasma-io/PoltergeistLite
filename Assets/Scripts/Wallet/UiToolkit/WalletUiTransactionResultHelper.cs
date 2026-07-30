@@ -165,8 +165,6 @@ namespace Poltergeist.UiToolkit
             sb.AppendLine($"  Wallet version: {Application.version} built on: {Info.Instance.BuildTime} UTC");
             sb.AppendLine($"  Nexus: {settings.nexusName}");
             sb.AppendLine($"  RPC: {settings.phantasmaRPCURL}");
-            sb.AppendLine($"  Fee price: {settings.feePrice}");
-            sb.AppendLine($"  Fee limit: {settings.feeLimit}");
 
             if (settings.devMode)
             {
