@@ -183,7 +183,11 @@ namespace Poltergeist.UiToolkit.Settings
             }
             else if (requiresReconfiguration)
             {
-                title = "Wallet Setup (Connection failed)";
+                // The same difference as in the dialog that sent the user here. The endpoint may be
+                // working and may simply answer in a form this build does not know.
+                title = AccountManager.Instance?.TokensInitFailure == TokensInitFailureKind.UnreadableResponse
+                    ? "Wallet Setup (Unsupported node)"
+                    : "Wallet Setup (Connection failed)";
             }
 
             subHeader.SubtitleLabel.text = title;

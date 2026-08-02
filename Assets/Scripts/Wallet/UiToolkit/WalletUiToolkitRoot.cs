@@ -464,9 +464,19 @@ namespace Poltergeist.UiToolkit
                 if (settings != null && settings.settingRequireReconfiguration && !settingsForcedDueToRpcFailure)
                 {
                     settingsForcedDueToRpcFailure = true;
-                    Log.Write($"{LogPrefix}Forcing settings view due to RPC configuration failure.");
+                    // Without a token list the wallet cannot be used, whatever the cause, so the
+                    // Settings screen is still the right place to send the user.
+                    // A node that answered, and whose answer was not understood, must not be
+                    // described as unreachable. Otherwise the user spends the next hour rewriting an
+                    // address that was right all along.
+                    var unreadable = accountManager.TokensInitFailure == TokensInitFailureKind.UnreadableResponse;
+                    Log.Write($"{LogPrefix}Forcing settings view: {(unreadable ? "RPC response could not be read" : "RPC endpoint unreachable")}.");
                     ShowSettings();
-                    await WalletUiModalHelper.ShowErrorAsync(modalHost, "Connection failed", "Cannot reach the configured RPC endpoint. Please review your settings.");
+                    await WalletUiModalHelper.ShowErrorAsync(modalHost,
+                        unreadable ? "Unsupported node" : "Connection failed",
+                        unreadable
+                            ? "The RPC endpoint replied, but this wallet could not read the answer.\nThe node is likely newer than this build - update the wallet, or pick another network."
+                            : "Cannot reach the configured RPC endpoint. Please review your settings.");
                     return;
                 }
 

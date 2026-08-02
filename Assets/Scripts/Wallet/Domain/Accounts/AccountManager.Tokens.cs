@@ -37,6 +37,10 @@ namespace Poltergeist
 
         public void RefreshTokenPrices() => _priceCache.Refresh();
 
+        // The reason the last token load failed. The screen can then name the real problem instead
+        // of saying that the endpoint cannot be reached. It is kept until a load succeeds.
+        public TokensInitFailureKind TokensInitFailure { get; private set; } = TokensInitFailureKind.None;
+
         private async Task<TokenResult[]> GetTokensAsync(CancellationToken cancellationToken)
         {
             while (true)
@@ -49,9 +53,11 @@ namespace Poltergeist
                     // token icon out of that field. Dropping the flag would remove all token icons
                     // without any error.
                     // Remove it once the RPC serves the token metadata without it.
-                    return await AsyncPhantasma.FromApi<TokenResult[]>(
+                    var tokens = await AsyncPhantasma.FromApi<TokenResult[]>(
                         (onSuccess, onError) => phantasmaApi.GetTokens(true, onSuccess, onError, 10, NetworkRetryPolicy.Retries),
                         cancellationToken);
+                    TokensInitFailure = TokensInitFailureKind.None;
+                    return tokens;
                 }
                 catch (PhantasmaRequestException ex)
                 {
@@ -63,6 +69,13 @@ namespace Poltergeist
 
                     _priceCache.ResetCurrency();
                     Settings.settingRequireReconfiguration = true;
+                    // Only a failure of the connection itself means the address is worth looking at
+                    // again. An answer the wallet cannot read arrives over a working connection.
+                    // The node may be newer than this build, or a proxy may sit in between. Such an
+                    // answer must not be reported as a connection that failed.
+                    TokensInitFailure = ex.ErrorType == EPHANTASMA_SDK_ERROR_TYPE.WEB_REQUEST_ERROR
+                        ? TokensInitFailureKind.EndpointUnreachable
+                        : TokensInitFailureKind.UnreadableResponse;
                     Status = "ok"; // We are launching with uninitialized tokens,
                                    // to allow user to edit settings.
 
