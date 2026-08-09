@@ -222,8 +222,11 @@ namespace Poltergeist
 
         public void UpdateAPIs(bool possibleNexusChange = false)
         {
-            Log.Write("reinit APIs => " + Settings.phantasmaRPCURL);
-            phantasmaApi = new PhantasmaAPI(Settings.phantasmaRPCURL);
+            // Every call goes to the structured route. The node serves the same set of methods on
+            // both routes, so there is nothing to split between two clients. See ToStructuredRpcUrl.
+            var rpcUrl = Settings.phantasmaRPCURL.ToStructuredRpcUrl();
+            Log.Write("reinit APIs => " + rpcUrl);
+            phantasmaApi = new PhantasmaAPI(rpcUrl);
 
             // Gas prices differ from one nexus to another, and the endpoint has just changed. The
             // cached config therefore no longer describes the chain the next transactions are built

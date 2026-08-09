@@ -85,6 +85,37 @@ namespace Poltergeist
 
             return true;
         }
+
+        /// <summary>
+        /// Returns the address of the same JSON-RPC endpoint on its structured route, which is the
+        /// one ending in "v2".
+        /// </summary>
+        /// <remarks>
+        /// The node serves the same JSON-RPC handler on `/rpc` and on `/rpc/v2`, and it chooses the
+        /// form of the answer from the path alone. The whole difference is that suffix.
+        /// On the old path a struct or an array inside a property list arrives as a JSON document
+        /// packed into a string. On the structured path it arrives as a real JSON array or object.
+        /// The wallet reads only the structured form, so the suffix is always added. An address
+        /// that has no structured route then fails openly. The alternative would be to drop the
+        /// whole wallet back to the old form without saying so.
+        /// The setting the user sees and edits stays the plain address. This conversion happens in
+        /// the one place where the API client is built.
+        /// </remarks>
+        public static string ToStructuredRpcUrl(this string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                return url;
+            }
+
+            var trimmed = url.TrimEnd('/');
+            if (trimmed.EndsWith("/v2", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+
+            return trimmed + "/v2";
+        }
     }
 
     public class Settings

@@ -147,7 +147,10 @@ public static class TokenIconCache
 
             if (key.Equals("icon", StringComparison.OrdinalIgnoreCase))
             {
-                return property.Value;
+                // An icon is always a single value, either a data URI or a URL. A struct or an
+                // array cannot be turned into a texture. Text is therefore read directly, because
+                // reading the value as a string returns null for those two and says nothing.
+                return property.Value?.Text;
             }
         }
 

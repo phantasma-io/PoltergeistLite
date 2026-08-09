@@ -1538,7 +1538,10 @@ namespace Poltergeist.UiToolkit.Balances
             for (var i = 0; i < token.Infusion.Length; i++)
             {
                 var symbol = token.Infusion[i].Key;
-                var amountOrId = token.Infusion[i].Value;
+                // An infused amount and an NFT id are always single values, so Text is read
+                // directly. Reading the value as a string returns null for a struct and for an
+                // array, and it gives no sign that it did.
+                var amountOrId = token.Infusion[i].Value?.Text;
 
                 if (Tokens.GetToken(symbol, platform, out var tok))
                 {

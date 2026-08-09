@@ -180,14 +180,25 @@ namespace Poltergeist
             var startedAt = DateTime.UtcNow;
             var remainingRetries = NetworkRetryPolicy.Retries;
 
+            // A node counts as working only when the route the wallet will really call answers.
+            // The wallet calls the structured route, see Settings.ToStructuredRpcUrl.
+            // A plain GET cannot decide that. The JSON-RPC route accepts POST alone, so a GET gets
+            // 405 where the route exists and 404 where it does not, and WebClient.Ping counts any
+            // HTTP status as a success. A node that has not been updated yet would then score as the
+            // fastest healthy peer, be written into the settings, and fail on every call after that.
+            // getNexus is the cheapest real call. It takes no parameters and answers with two
+            // fields. Where the route is missing it fails as a web request error, and that is what
+            // marks the node unavailable below.
+            var probe = new PhantasmaAPI(rpcUrl.ToStructuredRpcUrl());
+
             try
             {
                 while (true)
                 {
                     try
                     {
-                        await AsyncPhantasma.FromApi<TimeSpan>(
-                            (onSuccess, onError) => WebClient.Ping(rpcUrl, onError, onSuccess),
+                        await AsyncPhantasma.FromApi<NexusResult>(
+                            (onSuccess, onError) => probe.GetNexus(onSuccess, onError),
                             CancellationToken.None);
 
                         var totalTime = DateTime.UtcNow - startedAt;
@@ -211,7 +222,7 @@ namespace Poltergeist
             }
             catch (PhantasmaRequestException ex)
             {
-                Log.Write("Ping error: " + ex.Message);
+                Log.Write("RPC probe error: " + ex.Message);
 
                 lock (rpcResponseTimesPhantasma)
                 {
