@@ -71,5 +71,44 @@ namespace Phantasma.Tests
             Assert.AreEqual(string.Empty, ToStructuredRpcUrl(string.Empty));
             Assert.AreEqual("   ", ToStructuredRpcUrl("   "));
         }
+
+        private static bool IsValidURL(string url)
+        {
+            Assert.NotNull(SettingsExtensionType, "Failed to resolve Poltergeist.SettingsExtension from Assembly-CSharp.");
+            var method = SettingsExtensionType.GetMethod("IsValidURL", BindingFlags.Public | BindingFlags.Static);
+            Assert.NotNull(method, "Failed to find SettingsExtension.IsValidURL.");
+            return (bool)method.Invoke(null, new object[] { url });
+        }
+
+        [Test]
+        public void IsValidURL_AcceptsHttpAndHttpsEndpoints()
+        {
+            Assert.IsTrue(IsValidURL("http://localhost:5172/rpc"));
+            Assert.IsTrue(IsValidURL("https://devnet.phantasma.info/rpc"));
+        }
+
+        [Test]
+        public void IsValidURL_RejectsNonHttpSchemes()
+        {
+            // This check used to be the wrong way round and let any well formed address through.
+            // The wallet only talks over http and https, so everything else has to fail.
+            Assert.IsFalse(IsValidURL("ftp://node.example.com/rpc"));
+            Assert.IsFalse(IsValidURL("file:///etc/hosts"));
+        }
+
+        [Test]
+        public void IsValidURL_RejectsDoubledPathSlashes()
+        {
+            // Guards against 'https://somesite//rpc', which copying and pasting produces.
+            Assert.IsFalse(IsValidURL("https://somesite//rpc"));
+        }
+
+        [Test]
+        public void IsValidURL_RejectsEmptyAndMalformedInput()
+        {
+            Assert.IsFalse(IsValidURL(null));
+            Assert.IsFalse(IsValidURL(string.Empty));
+            Assert.IsFalse(IsValidURL("not a url"));
+        }
     }
 }

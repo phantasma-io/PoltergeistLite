@@ -69,9 +69,11 @@ namespace Poltergeist
                 return false;
             }
 
-            Uri uriResult;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out uriResult)
-                && (uriResult.Scheme == Uri.UriSchemeHttp || uriResult.Scheme == Uri.UriSchemeHttps))
+            // This check used to be the wrong way round. It ran only when TryCreate had failed,
+            // where it would have used a null value, so ftp:// and other schemes passed. The wallet
+            // only ever talks to http and https endpoints.
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uriResult)
+                || (uriResult.Scheme != Uri.UriSchemeHttp && uriResult.Scheme != Uri.UriSchemeHttps))
             {
                 return false;
             }
