@@ -30,7 +30,7 @@ namespace Poltergeist
     public class RpcHealth
     {
         public bool ReportGetPeersFailure = false;
-        public bool ReportAllRpcsUnavailabe = false;
+        public bool ReportAllRpcsUnavailable = false;
         private int rpcNumberPhantasma; // Total number of Phantasma RPCs, received from getpeers.json.
         private int rpcBenchmarkedPhantasma; // Number of Phantasma RPCs which speed already measured.
         public int rpcAvailablePhantasma = 0;
@@ -149,12 +149,12 @@ namespace Poltergeist
 
                             if (String.IsNullOrEmpty(bestRpcUrl))
                             {
-                                ReportAllRpcsUnavailabe = true;
+                                ReportAllRpcsUnavailable = true;
                                 Log.WriteWarning("All Phantasma RPC servers are unavailable. Please check your network connection.");
                             }
                             else
                             {
-                                Log.Write($"Fastest Phantasma RPC is {bestRpcUrl}: {new DateTime(bestTime.Ticks).ToString("ss.fff")} sec.");
+                                Log.Write($"Fastest Phantasma RPC is {bestRpcUrl}: {bestTime.TotalSeconds:F3} sec.");
                                 Settings.phantasmaRPCURL = bestRpcUrl;
                                 UpdateAPIs();
                                 Settings.SaveOnExit();
@@ -244,10 +244,12 @@ namespace Poltergeist
 
         public void ChangeFaultyRPCURL(PlatformKind platformKind)
         {
-            if (Settings.nexusKind != NexusKind.Main_Net ||
-                (platformKind == PlatformKind.BSC && Settings.nexusKind != NexusKind.Main_Net && Settings.nexusKind != NexusKind.Test_Net))
+            // Moving to another endpoint needs the measured list of peers, and only mainnet builds
+            // have one. The old condition also carried a clause about BSC that could never be true,
+            // because it asked nexusKind to be Main_Net and not to be Main_Net at the same time.
+            if (Settings.nexusKind != NexusKind.Main_Net)
             {
-                return; // Fallback works only for mainnet or BSC testnet.
+                return;
             }
 
             if (platformKind == PlatformKind.Phantasma)
@@ -269,12 +271,12 @@ namespace Poltergeist
 
                 if (String.IsNullOrEmpty(bestRpcUrl))
                 {
-                    ReportAllRpcsUnavailabe = true;
+                    ReportAllRpcsUnavailable = true;
                     Log.WriteWarning("All Phantasma RPC servers are unavailable. Please check your network connection.");
                 }
                 else
                 {
-                    Log.Write($"Next fastest Phantasma RPC is {bestRpcUrl}: {new DateTime(bestTime.Ticks).ToString("ss.fff")} sec.");
+                    Log.Write($"Next fastest Phantasma RPC is {bestRpcUrl}: {bestTime.TotalSeconds:F3} sec.");
                     Settings.phantasmaRPCURL = bestRpcUrl;
                     UpdateAPIs();
                 }

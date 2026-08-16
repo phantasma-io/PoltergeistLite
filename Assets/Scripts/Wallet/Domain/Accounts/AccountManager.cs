@@ -291,7 +291,7 @@ namespace Poltergeist
             accountHistoryNotLoaded = true;
         }
 
-        public void UnselectAcount()
+        public void UnselectAccount()
         {
             if (_selectedAccountIndex != -1)
             {

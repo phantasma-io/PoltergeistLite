@@ -75,7 +75,13 @@ namespace Poltergeist
                 Log.Write($"[Balances] Invoking BalancesUpdated for {platform} (subscribers: {BalancesUpdated?.GetInvocationList()?.Length ?? 0})"); //TODO Check if still needed once refactoring is over
                 BalancesUpdated?.Invoke(platform);
             }
-            catch (Exception) { } // This fixes crash when user leaves account fast without waiting for balances to load
+            catch (Exception e)
+            {
+                // Protects against the case where the user leaves the account before the balances
+                // arrive. A subscriber that throws still has to be visible in the log, and not
+                // disappear.
+                Log.WriteWarning($"[Balances] ReportWalletBalance suppressed: {e.Message}");
+            }
         }
 
         // log=false is used for progressive updates to avoid flooding the log.
@@ -156,7 +162,13 @@ namespace Poltergeist
                 Log.Write($"[History] Invoking HistoryUpdated for {platform} (subscribers: {HistoryUpdated?.GetInvocationList()?.Length ?? 0})"); //TODO Check if still needed once refactoring is over
                 HistoryUpdated?.Invoke(platform);
             }
-            catch (Exception) { } // This fixes crash when user leaves account fast without waiting for balances to load
+            catch (Exception e)
+            {
+                // Protects against the case where the user leaves the account before the history
+                // arrives. A subscriber that throws still has to be visible in the log, and not
+                // disappear.
+                Log.WriteWarning($"[History] ReportWalletHistory suppressed: {e.Message}");
+            }
         }
 
 

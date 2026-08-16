@@ -71,7 +71,7 @@ namespace Poltergeist
                 url += "/";
             }
 
-            return $"{url}{symbol.ToLower()}/{tokenId}";
+            return $"{url}{symbol.ToLowerInvariant()}/{tokenId}";
         }
 
         public string GetEthExplorerURL(string address)

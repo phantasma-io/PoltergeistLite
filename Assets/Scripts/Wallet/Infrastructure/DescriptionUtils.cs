@@ -21,7 +21,9 @@ using Poltergeist.Wallet;
 namespace Poltergeist
 {
 
-    public class DescriptionUtils : MonoBehaviour
+    // This class is static on purpose. Every member of it is static, and nobody ever attached it
+    // to a GameObject. It used to inherit MonoBehaviour, so it could be added to a scene by mistake.
+    public static class DescriptionUtils
     {
         private static bool CheckIfCallShouldBeIgnored(DisasmMethodCall call)
         {
@@ -809,7 +811,7 @@ namespace Poltergeist
             return new Timestamp(clamped).ToString();
         }
 
-        public static void FromTxMsgCall(TxMsgCall call, ref StringBuilder sb)
+        public static void FromTxMsgCall(TxMsgCall call, StringBuilder sb)
         {
             switch ((ModuleId)call.moduleId)
             {
@@ -1000,11 +1002,11 @@ namespace Poltergeist
             }
         }
 
-        public static void FromTxMsgCall_Multi(TxMsgCall_Multi call, ref StringBuilder sb)
+        public static void FromTxMsgCall_Multi(TxMsgCall_Multi call, StringBuilder sb)
         {
             foreach (var c in call.calls)
             {
-                FromTxMsgCall(c, ref sb);
+                FromTxMsgCall(c, sb);
             }
             return;
         }
@@ -1068,12 +1070,12 @@ namespace Poltergeist
             {
                 case TxTypes.Call:
                     {
-                        FromTxMsgCall((TxMsgCall)txMsg.msg, ref sb);
+                        FromTxMsgCall((TxMsgCall)txMsg.msg, sb);
                         break;
                     }
                 case TxTypes.Call_Multi:
                     {
-                        FromTxMsgCall_Multi((TxMsgCall_Multi)txMsg.msg, ref sb);
+                        FromTxMsgCall_Multi((TxMsgCall_Multi)txMsg.msg, sb);
                         break;
                     }
                 case TxTypes.MintFungible:

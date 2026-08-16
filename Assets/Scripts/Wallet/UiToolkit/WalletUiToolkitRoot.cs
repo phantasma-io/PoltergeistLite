@@ -490,9 +490,9 @@ namespace Poltergeist.UiToolkit
                     return;
                 }
 
-                if (accountManager.ReportAllRpcsUnavailabe)
+                if (accountManager.ReportAllRpcsUnavailable)
                 {
-                    accountManager.ReportAllRpcsUnavailabe = false;
+                    accountManager.ReportAllRpcsUnavailable = false;
                     Log.Write($"{LogPrefix}Showing all RPCs unavailable warning.");
                     await WalletUiModalHelper.ShowErrorAsync(modalHost, "Warning", "All Phantasma RPC servers are unavailable.\nPlease check your network connection.");
                     return;
@@ -725,7 +725,7 @@ namespace Poltergeist.UiToolkit
         private void ExitToWallets()
         {
             var am = AccountManager.Instance;
-            am?.UnselectAcount();
+            am?.UnselectAccount();
             WalletApplicationContext.Instance.ViewState.ResetSnapshots();
             ShowAccounts();
         }

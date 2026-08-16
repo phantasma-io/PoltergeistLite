@@ -89,18 +89,17 @@ public static class Tokens
 
     public static TokenResult[] GetTokens(string symbol)
     {
-        return SupportedTokens.Where(x => x.Symbol.ToUpper() == symbol.ToUpper())
+        return SupportedTokens.Where(x => string.Equals(x.Symbol, symbol, System.StringComparison.OrdinalIgnoreCase))
             .ToArray();
     }
     public static TokenResult GetToken(string symbol, PlatformKind platform)
     {
-        return SupportedTokens.Where(x => x.Symbol.ToUpper() == symbol.ToUpper() &&
+        // FirstOrDefault is used on purpose. The token list comes from the node. A symbol that
+        // appears twice there has to be answered with the first one. SingleOrDefault threw instead,
+        // and that broke every lookup.
+        return SupportedTokens.Where(x => string.Equals(x.Symbol, symbol, System.StringComparison.OrdinalIgnoreCase) &&
             platform == PlatformKind.Phantasma)
-            .SingleOrDefault();
-    }
-    public static bool HasSwappableToken(string symbol, PlatformKind platform)
-    {
-        return false;
+            .FirstOrDefault();
     }
     public static bool GetToken(string symbol, PlatformKind platform, out TokenResult token)
     {

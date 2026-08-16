@@ -31,7 +31,7 @@ namespace Poltergeist
 
         public int rpcAvailablePhantasma => _rpcHealth.rpcAvailablePhantasma;
         public bool ReportGetPeersFailure { get => _rpcHealth.ReportGetPeersFailure; set => _rpcHealth.ReportGetPeersFailure = value; }
-        public bool ReportAllRpcsUnavailabe { get => _rpcHealth.ReportAllRpcsUnavailabe; set => _rpcHealth.ReportAllRpcsUnavailabe = value; }
+        public bool ReportAllRpcsUnavailable { get => _rpcHealth.ReportAllRpcsUnavailable; set => _rpcHealth.ReportAllRpcsUnavailable = value; }
 
         public void UpdateRPCURL() => _rpcHealth.UpdateRPCURL();
         public void ChangeFaultyRPCURL(PlatformKind platformKind) => _rpcHealth.ChangeFaultyRPCURL(platformKind);

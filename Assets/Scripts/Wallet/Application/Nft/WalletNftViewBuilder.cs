@@ -72,7 +72,7 @@ namespace Poltergeist.Wallet
                     continue;
                 }
 
-                if (!string.IsNullOrEmpty(filterName) && !meta.Name.ToUpper().Contains(filterName.ToUpper()))
+                if (!string.IsNullOrEmpty(filterName) && meta.Name.IndexOf(filterName, StringComparison.OrdinalIgnoreCase) < 0)
                 {
                     continue;
                 }

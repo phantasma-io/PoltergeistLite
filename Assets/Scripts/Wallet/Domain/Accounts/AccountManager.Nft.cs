@@ -125,7 +125,7 @@ namespace Poltergeist
                 else if (normalizedSymbol == "GAME")
                     GameStore.Clear();
                 else
-                    Cache.ClearDataNode("tokens-" + symbol.ToLower(), Cache.FileType.JSON, cacheAddress);
+                    Cache.ClearDataNode("tokens-" + symbol.ToLowerInvariant(), Cache.FileType.JSON, cacheAddress);
 
                 NftImages.Clear(symbol);
             }

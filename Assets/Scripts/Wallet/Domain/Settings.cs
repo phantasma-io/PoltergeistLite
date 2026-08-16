@@ -388,24 +388,8 @@ namespace Poltergeist
                     break;
 
                 case PhantasmaNftExplorerTag:
-                    switch (nexusKind)
-                    {
-                        case NexusKind.Main_Net:
-                            // _return_value = "https://ghostmarket.io/asset/pha";
-                            break;
-
-                        case NexusKind.Test_Net:
-                            // _return_value = "https://testnet.ghostmarket.io/asset/phat";
-                            break;
-
-                        case NexusKind.Local_Net:
-                            // _return_value = "https://dev.ghostmarket.io/asset/pha";
-                            break;
-
-                        default:
-                            // _return_value = "https://ghostmarket.io/asset/pha";
-                            break;
-                    }
+                    // No network has a default NFT explorer any more, because the GhostMarket links
+                    // were retired. An empty value hides the explorer button on each NFT.
                     break;
 
                 case PhantasmaPoaUrlTag:
@@ -501,7 +485,6 @@ namespace Poltergeist
 
         public void RestoreEndpoints(bool restoreName)
         {
-            //this.phantasmaRPCURL = this.GetDefaultValue(PhantasmaRPCTag);
             this.phantasmaRPCURL = this.GetDefaultValue(PhantasmaRPCTag);
             this.phantasmaExplorer = this.GetDefaultValue(PhantasmaExplorerTag);
             this.phantasmaNftExplorer = this.GetDefaultValue(PhantasmaNftExplorerTag);

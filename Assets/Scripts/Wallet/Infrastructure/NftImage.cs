@@ -29,11 +29,11 @@ public static class NftImages
         }
         else
         {
-            var imagesToRemove = Images.Values.Cast<Image>().Where(x => x.Symbol.ToLower() == symbol.ToLower()).ToArray();
+            var imagesToRemove = Images.Values.Cast<Image>().Where(x => string.Equals(x.Symbol, symbol, StringComparison.OrdinalIgnoreCase)).ToArray();
             foreach (var imageToRemove in imagesToRemove)
             {
                 Images.Remove(imageToRemove.Url);
-                Cache.ClearTexture($"{symbol.ToLower()}-image-{imageToRemove.NftId}");
+                Cache.ClearTexture($"{symbol.ToLowerInvariant()}-image-{imageToRemove.NftId}");
             }
         }
     }
@@ -220,13 +220,13 @@ public static class NftImages
             return;
         }
 
-        var texture = Cache.GetTexture($"{symbol.ToLower()}-image-{nftId}", 0);
+        var texture = Cache.GetTexture($"{symbol.ToLowerInvariant()}-image-{nftId}", 0);
         if (texture != null)
         {
             var image = new Image();
             image.Url = url;
             image.Texture = texture;
-            image.Symbol = symbol.ToLower();
+            image.Symbol = symbol.ToLowerInvariant();
             image.NftId = nftId;
 
             lock (Images)
@@ -298,7 +298,7 @@ public static class NftImages
                 var image = new Image();
                 image.Url = url;
                 image.Texture = null;
-                image.Symbol = symbol.ToLower();
+                image.Symbol = symbol.ToLowerInvariant();
                 image.NftId = nftId;
 
                 lock (Images)
@@ -312,7 +312,7 @@ public static class NftImages
                 var image = new Image();
                 image.Url = url;
                 image.Texture = ((DownloadHandlerTexture)request.downloadHandler).texture;
-                image.Symbol = symbol.ToLower();
+                image.Symbol = symbol.ToLowerInvariant();
                 image.NftId = nftId;
 
                 if (!ValidateLoadedTexture(ref image.Texture, true))
@@ -334,7 +334,7 @@ public static class NftImages
                 }
 
                 if (image.Texture)
-                    Cache.AddTexture($"{symbol.ToLower()}-image-{nftId}", image.Texture);
+                    Cache.AddTexture($"{symbol.ToLowerInvariant()}-image-{nftId}", image.Texture);
             }
         }
         finally

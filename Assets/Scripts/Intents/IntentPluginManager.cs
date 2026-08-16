@@ -1,8 +1,11 @@
-using System;
-using System.Collections;
-using System.Collections.Generic;
 using UnityEngine;
 
+// Connects the wallet to the Android intent plugin. The GameObject this sits on is called
+// "MainActivity", and the plugin calls back into it by that name, through
+// UnityPlayer.UnitySendMessage("MainActivity", ...).
+// The name of the object and the names of the public methods below are therefore part of the
+// agreement with the plugin. Do not rename them without changing
+// AndroidPlugin/.../MainActivity.java as well.
 public class IntentPluginManager : MonoBehaviour
 {
     public static IntentPluginManager Instance { get; private set; }
@@ -26,16 +29,22 @@ public class IntentPluginManager : MonoBehaviour
     private void InitializePlugin(string pluginName)
     {
 #if UNITY_ANDROID
-        _PluginInstance = new AndroidJavaObject(pluginName);
-        if (_PluginInstance == null)
+        try
         {
-            Debug.LogError("Error Loading Plugin..");
+            // The constructor throws when the class is not there, and it never returns null. The
+            // old check for null could therefore never run, and this catch takes its place.
+            _PluginInstance = new AndroidJavaObject(pluginName);
+        }
+        catch (System.Exception e)
+        {
+            Debug.LogError($"Error loading Android intent plugin '{pluginName}': {e.Message}");
         }
 #endif
-
-        //_PluginInstance.CallStatic("ReceiveActivity", UnityActivity);
     }
 
+    // Called by name from the Android plugin, through UnitySendMessage, when an intent asks for the
+    // wallet to open. What it carries is only written to the log today. Transactions go through
+    // OnIntentCall.
     public void CallMethodByName(string msg)
     {
 #if UNITY_ANDROID
@@ -46,6 +55,12 @@ public class IntentPluginManager : MonoBehaviour
     public void ReturnMessage(string msg)
     {
 #if UNITY_ANDROID
+        if (_PluginInstance == null)
+        {
+            Debug.LogError("Cannot answer the Android intent: the plugin failed to load.");
+            return;
+        }
+
         _PluginInstance.Call("ReturnMessage", msg);
 #endif
     }
