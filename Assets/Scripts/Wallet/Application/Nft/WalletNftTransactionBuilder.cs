@@ -92,7 +92,9 @@ namespace Poltergeist.Wallet
                     }
                 }
 
-                descBuilder.AppendLine($"#{nftId.Substring(0, 5)}...{nftId.Substring(nftId.Length - 5)}{nftDescription}");
+                // AbbreviateMiddle returns a short id unchanged. The two calls to Substring that
+                // used to be here threw on any id shorter than 10 characters.
+                descBuilder.AppendLine($"#{WalletTextFormatter.AbbreviateMiddle(nftId, 5, 5)}{nftDescription}");
             }
 
             descBuilder.Append($"to {destination}.");

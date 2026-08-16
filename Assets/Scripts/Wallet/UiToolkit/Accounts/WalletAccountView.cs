@@ -581,7 +581,20 @@ namespace Poltergeist.UiToolkit.Accounts
             }
 
             var oldWif = accountManager.CurrentWif;
-            var newKeys = PhantasmaKeys.FromWIF(wif);
+            PhantasmaKeys newKeys;
+            try
+            {
+                newKeys = PhantasmaKeys.FromWIF(wif);
+            }
+            catch (Exception)
+            {
+                // The WIF the user typed. A WIF in the wrong form used to stop the whole flow
+                // without a word, because the exception only reached the log, and the user was told
+                // nothing.
+                SetStatus("Invalid target WIF.");
+                return;
+            }
+
             if (newKeys.Address.Text == accountManager.CurrentState.address)
             {
                 SetStatus("Provide a different target WIF.");

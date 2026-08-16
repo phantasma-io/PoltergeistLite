@@ -49,12 +49,12 @@ namespace Poltergeist
 
         public int AddWallet(string name, string wif, string password, bool legacySeed)
         {
-            if (string.IsNullOrEmpty(name) || name.Length < 3)
+            if (string.IsNullOrEmpty(name) || name.Length < MinAccountNameLength)
             {
                 throw new Exception("Name is too short.");
             }
 
-            if (name.Length > 16)
+            if (name.Length > MaxAccountNameLength)
             {
                 throw new Exception("Name is too long.");
             }
@@ -151,9 +151,12 @@ namespace Poltergeist
 
         public bool RenameAccount(string newName)
         {
+            // A name that is already taken means the rename failed. Callers show this result to the
+            // user, and the old `return true` here told the user that a rename which did nothing
+            // had worked.
             if (IsNameTaken(newName))
             {
-                return true;
+                return false;
             }
 
             var account = Accounts[CurrentIndex];

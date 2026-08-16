@@ -1272,10 +1272,17 @@ namespace Poltergeist.UiToolkit.Settings
                             var masterCount = VMObject.FromBytes(masterCountResult).AsNumber();
                             var masterThreshold = WalletAmountFormatter.Format(VMObject.FromBytes(masterThresholdResult).AsNumber(), 8);
 
+                            // A new network normally has no soul masters at all. Dividing by that
+                            // number threw a BigInteger exception and closed this dialog, with
+                            // nothing shown to the user.
+                            var rewardPrediction = claimMasterCount > 0
+                                ? $"{125000 / claimMasterCount} SOUL"
+                                : "n/a (no eligible SMs)";
+
                             var message = $"Phantasma staking information:\n\n" +
                                           $"All SMs: {masterCount}\n" +
                                           $"SMs eligible for next rewards distribution: {claimMasterCount}\n" +
-                                          $"SM reward prediction: {125000 / claimMasterCount} SOUL\n" +
+                                          $"SM reward prediction: {rewardPrediction}\n" +
                                           $"Next SM rewards distribution date: {masterClaimDate}\n" +
                                           $"SM threshold: {masterThreshold} SOUL\n";
 
