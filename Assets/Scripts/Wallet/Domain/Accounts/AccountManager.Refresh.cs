@@ -114,7 +114,6 @@ namespace Poltergeist
 
                 var wif = CurrentWif;
                 var keys = PhantasmaKeys.FromWIF(wif);
-                var ethKeys = PhantasmaPhoenix.InteropChains.Legacy.Ethereum.EthereumKey.FromWIF(wif);
                 UpdateOpenAccount();
                 try
                 {
@@ -193,7 +192,7 @@ namespace Poltergeist
 
                         var nftBalance = await AsyncPhantasma.FromApi<BalanceResult>(
                             (onSuccess, onError) => phantasmaApi.GetTokenBalance(
-                                owned.Symbol == null ? keys.Address.Text : keys.Address.Text,
+                                keys.Address.Text,
                                 owned.Symbol,
                                 DomainSettings.RootChainName,
                                 onSuccess,

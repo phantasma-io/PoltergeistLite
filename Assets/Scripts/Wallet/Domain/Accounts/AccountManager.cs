@@ -255,66 +255,25 @@ namespace Poltergeist
 
             var platforms = CurrentAccount.platforms.Split();
 
-            // We should add Ethereum platform to old accounts.
-            if (!platforms.Contains(PlatformKind.Ethereum))
+            // Older stored accounts predate some platforms; stamp any missing flags in one pass
+            // and save once. The per-platform AccountState copies the old per-platform blocks
+            // built here were dead work: _states is cleared a few lines below.
+            var missingPlatforms = PlatformKind.None;
+            foreach (var platform in new[] { PlatformKind.Ethereum, PlatformKind.BSC, PlatformKind.Neo })
             {
-                var account = Accounts[_selectedAccountIndex];
-                account.platforms |= PlatformKind.Ethereum;
-                Accounts[_selectedAccountIndex] = account;
-
-                _states[PlatformKind.Ethereum] = new AccountState()
+                if (!platforms.Contains(platform))
                 {
-                    platform = PlatformKind.Ethereum,
-                    address = GetAddress(CurrentIndex, PlatformKind.Ethereum),
-                    balances = new Balance[0],
-                    flags = AccountFlags.None,
-                    name = ValidationUtils.ANONYMOUS_NAME,
-                };
-
-                SaveAccounts();
-
-                platforms.Add(PlatformKind.Ethereum);
+                    missingPlatforms |= platform;
+                    platforms.Add(platform);
+                }
             }
 
-            // We should add BinanceSmartChain platform to old accounts.
-            if (!platforms.Contains(PlatformKind.BSC))
+            if (missingPlatforms != PlatformKind.None)
             {
                 var account = Accounts[_selectedAccountIndex];
-                account.platforms |= PlatformKind.BSC;
+                account.platforms |= missingPlatforms;
                 Accounts[_selectedAccountIndex] = account;
-
-                _states[PlatformKind.BSC] = new AccountState()
-                {
-                    platform = PlatformKind.BSC,
-                    address = GetAddress(CurrentIndex, PlatformKind.BSC),
-                    balances = new Balance[0],
-                    flags = AccountFlags.None,
-                    name = ValidationUtils.ANONYMOUS_NAME,
-                };
-
                 SaveAccounts();
-
-                platforms.Add(PlatformKind.BSC);
-            }
-
-            if (!platforms.Contains(PlatformKind.Neo))
-            {
-                var account = Accounts[_selectedAccountIndex];
-                account.platforms |= PlatformKind.Neo;
-                Accounts[_selectedAccountIndex] = account;
-
-                _states[PlatformKind.Neo] = new AccountState()
-                {
-                    platform = PlatformKind.Neo,
-                    address = GetAddress(CurrentIndex, PlatformKind.Neo),
-                    balances = new Balance[0],
-                    flags = AccountFlags.None,
-                    name = ValidationUtils.ANONYMOUS_NAME,
-                };
-
-                SaveAccounts();
-
-                platforms.Add(PlatformKind.Neo);
             }
 
             CurrentPlatform = platforms.FirstOrDefault();
@@ -406,12 +365,21 @@ namespace Poltergeist
 
         public void UpdateOpenAccount()
         {
+            var selectedAccount = CurrentAccount;
+            // Runs on every balance refresh and after every correct password. An account already
+            // marked as version 3, with its N3 address derived, has nothing left to migrate. The
+            // key derivation and the full rewrite of PlayerPrefs that SaveAccounts does are then
+            // skipped. AssignAddressesFromWif keeps the N3 address correct when the WIF is replaced.
+            if (selectedAccount.version == 3 && !string.IsNullOrEmpty(selectedAccount.neoAddressN3))
+            {
+                return;
+            }
+
             var neoKeys = PhantasmaPhoenix.InteropChains.Legacy.Neo2.NeoKeys.FromWIF(CurrentWif);
-            var SelectedAccount = CurrentAccount;
-            SelectedAccount.neoAddressN3 = neoKeys.AddressN3;
-            SelectedAccount.neoAddress = neoKeys.Address;
-            SelectedAccount.version = 3;
-            Accounts[CurrentIndex] = SelectedAccount;
+            selectedAccount.neoAddressN3 = neoKeys.AddressN3;
+            selectedAccount.neoAddress = neoKeys.Address;
+            selectedAccount.version = 3;
+            Accounts[CurrentIndex] = selectedAccount;
             SaveAccounts();
         }
     }

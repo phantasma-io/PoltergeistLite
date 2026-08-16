@@ -35,7 +35,13 @@ namespace Poltergeist
         private static void AssignAddressesFromWif(ref Account account, string wif)
         {
             account.phaAddress = PhantasmaKeys.FromWIF(wif).Address.ToString();
-            account.neoAddress = PhantasmaPhoenix.InteropChains.Legacy.Neo2.NeoKeys.FromWIF(wif).Address.ToString();
+
+            var neoKeys = PhantasmaPhoenix.InteropChains.Legacy.Neo2.NeoKeys.FromWIF(wif);
+            account.neoAddress = neoKeys.Address;
+            // The N3 address comes from the same key. Leaving it out let an account keep the N3
+            // address of its previous key, until UpdateOpenAccount happened to write it again.
+            account.neoAddressN3 = neoKeys.AddressN3;
+            account.version = 3;
 
             var ethAddress = PhantasmaPhoenix.InteropChains.Legacy.Ethereum.EthereumKey.FromWIF(wif).Address;
             account.ethAddress = new PhantasmaPhoenix.InteropChains.Legacy.Ethereum.Util.AddressUtil().ConvertToChecksumAddress(ethAddress);
