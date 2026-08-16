@@ -107,13 +107,17 @@ public static class TtrsStore
 
         var cacheContents = Cache.GetAsString("ttrs-store-nft", Cache.FileType.JSON, 60 * 24);
         Dictionary<string, Nft> storeNft = null;
-        try
+        // A fresh installation has no cache file. That is normal and is not damage worth logging.
+        if (!string.IsNullOrEmpty(cacheContents))
         {
-            storeNft = JsonConvert.DeserializeObject<Dictionary<string, Nft>>(cacheContents);
-        }
-        catch
-        {
-            Log.Write("Cache is corrupted, probably old version");
+            try
+            {
+                storeNft = JsonConvert.DeserializeObject<Dictionary<string, Nft>>(cacheContents);
+            }
+            catch
+            {
+                Log.Write("Cache is corrupted, probably old version");
+            }
         }
 
         if (storeNft != null)
@@ -160,10 +164,12 @@ public static class TtrsStore
 
                 if (storeNft != null)
                 {
-                    // Cache already exists, need to add new nfts to existing cache.
+                    // The cache already exists, so the new NFTs are added to it. The indexer adds
+                    // an entry or replaces it. An id the API sends again has to replace what the
+                    // cache holds, not throw.
                     foreach (var item in response)
                     {
-                        storeNft.Add(item.Key, item.Value);
+                        storeNft[item.Key] = item.Value;
                     }
                 }
                 else
