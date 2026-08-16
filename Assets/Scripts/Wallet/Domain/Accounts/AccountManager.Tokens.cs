@@ -192,16 +192,14 @@ namespace Poltergeist
             if (refreshBalancesAfterTokenReload)
             {
                 var refreshForce = refreshBalancesAfterTokenReloadForce;
-                var refreshPlatforms = refreshBalancesAfterTokenReloadPlatforms;
                 var refreshCallback = refreshBalancesAfterTokenReloadCallback;
                 refreshBalancesAfterTokenReload = false;
                 refreshBalancesAfterTokenReloadForce = false;
-                refreshBalancesAfterTokenReloadPlatforms = PlatformKind.None;
                 refreshBalancesAfterTokenReloadCallback = null;
 
                 if (HasSelection)
                 {
-                    RefreshBalances(refreshForce, refreshPlatforms, refreshCallback);
+                    RefreshBalances(refreshForce, refreshCallback);
                 }
             }
         }
@@ -212,15 +210,10 @@ namespace Poltergeist
             TokensReinit();
         }
 
-        private void ScheduleBalanceRefreshAfterTokens(bool force = true, PlatformKind platforms = PlatformKind.None, Action callback = null)
+        private void ScheduleBalanceRefreshAfterTokens(bool force = true, Action callback = null)
         {
             refreshBalancesAfterTokenReload = true;
             refreshBalancesAfterTokenReloadForce = force || refreshBalancesAfterTokenReloadForce;
-            // If caller specifies a platform set, keep the most recent explicit one; otherwise leave previous value.
-            if (platforms != PlatformKind.None)
-            {
-                refreshBalancesAfterTokenReloadPlatforms = platforms;
-            }
 
             if (callback != null)
             {

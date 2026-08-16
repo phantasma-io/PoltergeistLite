@@ -201,7 +201,6 @@ namespace Poltergeist
         private bool tokensReinitInProgress;
         private bool refreshBalancesAfterTokenReload;
         private bool refreshBalancesAfterTokenReloadForce;
-        private PlatformKind refreshBalancesAfterTokenReloadPlatforms;
         private Action refreshBalancesAfterTokenReloadCallback;
 
         private void Awake()
@@ -253,30 +252,20 @@ namespace Poltergeist
             _selectedAccountIndex = index;
             CurrentPasswordHash = "";
 
-            var platforms = CurrentAccount.platforms.Split();
+            // While the wallet runs, every account offers all supported platforms, because every
+            // address derives from its one WIF. A stored account that lacks the newer flags is
+            // therefore corrected in memory when it is selected.
+            // The old code wrote those flags back, which rewrote PlayerPrefs on every selection and
+            // gained nothing. The stored field stays, so older builds can still read the data.
+            var normalizedAccount = Accounts[_selectedAccountIndex];
+            normalizedAccount.platforms = MergeAvailablePlatforms();
+            Accounts[_selectedAccountIndex] = normalizedAccount;
 
-            // Older stored accounts predate some platforms; stamp any missing flags in one pass
-            // and save once. The per-platform AccountState copies the old per-platform blocks
-            // built here were dead work: _states is cleared a few lines below.
-            var missingPlatforms = PlatformKind.None;
-            foreach (var platform in new[] { PlatformKind.Ethereum, PlatformKind.BSC, PlatformKind.Neo })
-            {
-                if (!platforms.Contains(platform))
-                {
-                    missingPlatforms |= platform;
-                    platforms.Add(platform);
-                }
-            }
-
-            if (missingPlatforms != PlatformKind.None)
-            {
-                var account = Accounts[_selectedAccountIndex];
-                account.platforms |= missingPlatforms;
-                Accounts[_selectedAccountIndex] = account;
-                SaveAccounts();
-            }
-
-            CurrentPlatform = platforms.FirstOrDefault();
+            // The wallet works on Phantasma. The other platforms exist as addresses derived from
+            // the same key, which the user needs for key export, proof of address and explorer
+            // links. A dapp can also ask to sign for one of them, and the Link layer then switches
+            // the current platform on purpose.
+            CurrentPlatform = PlatformKind.Phantasma;
             _states.Clear();
             lock (_nftCacheLock)
             {

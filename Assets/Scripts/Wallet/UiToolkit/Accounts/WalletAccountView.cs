@@ -685,7 +685,7 @@ namespace Poltergeist.UiToolkit.Accounts
             {
                 SetStatus("Name registration sent.");
                 RefreshView();
-                accountManager.RefreshHistory(true, PlatformKind.Phantasma);
+                accountManager.RefreshHistory(true);
                 await PromptRenameLocalNameAsync(name);
             }
             else

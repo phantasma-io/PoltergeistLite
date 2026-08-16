@@ -1794,7 +1794,7 @@ namespace Poltergeist.UiToolkit.Balances
             pendingBalanceRefreshPlatform = am.CurrentPlatform != PlatformKind.None ? am.CurrentPlatform : PlatformKind.Phantasma;
 
             // Manual refresh should also update balances so new NFT ids (recent mints) are pulled into the list.
-            am.RefreshBalances(true, pendingBalanceRefreshPlatform);
+            am.RefreshBalances(true);
         }
 
         private void RequestTokenMetadataRefresh(string symbol)

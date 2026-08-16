@@ -35,7 +35,10 @@ namespace Poltergeist
         // The user chooses the RPC address, so the wallet must not read without end against one.
         private const int AccountMaxPages = 200;
 
-        public void RefreshBalances(bool force, PlatformKind platforms = PlatformKind.None, Action callback = null)
+        // This is for Phantasma alone, on purpose. The other values of PlatformKind exist as
+        // addresses derived from the same key. No balance can be read for them, and the old loop
+        // over the platforms here was never used.
+        public void RefreshBalances(bool force, Action callback = null)
         {
             async Task ExecuteAsync()
             {
@@ -59,7 +62,7 @@ namespace Poltergeist
                 var tokensReady = Tokens.GetTokens().Length > 0;
                 if (!tokensReady || tokensReinitInProgress)
                 {
-                    ScheduleBalanceRefreshAfterTokens(force, platforms, callback);
+                    ScheduleBalanceRefreshAfterTokens(force, callback);
                     if (!tokensReinitInProgress)
                     {
                         TokensReinit();
@@ -70,11 +73,6 @@ namespace Poltergeist
                 }
 
                 var session = CaptureAccountSession();
-                List<PlatformKind> platformsList;
-                if (platforms == PlatformKind.None)
-                    platformsList = currentAccount.platforms.Split();
-                else
-                    platformsList = platforms.Split();
 
                 lock (_refreshStatus)
                 {
@@ -106,11 +104,8 @@ namespace Poltergeist
                     }
                 }
 
-                Log.Write($"[Balances] RefreshBalances start force={force} currentPlatform={CurrentPlatform} targets={string.Join(',', platformsList)}"); //TODO Check if still needed once refactoring is over
-                foreach (var platform in platformsList)
-                {
-                    BalancesRefreshStarted?.Invoke(platform);
-                }
+                Log.Write($"[Balances] RefreshBalances start force={force} currentPlatform={CurrentPlatform}"); //TODO Check if still needed once refactoring is over
+                BalancesRefreshStarted?.Invoke(PlatformKind.Phantasma);
 
                 var wif = CurrentWif;
                 var keys = PhantasmaKeys.FromWIF(wif);
@@ -343,7 +338,8 @@ namespace Poltergeist
             ExecuteAsync().Forget(LogTaskException);
         }
 
-        public void RefreshHistory(bool force, PlatformKind platforms = PlatformKind.None)
+        // This is for Phantasma alone, on purpose, like RefreshBalances above.
+        public void RefreshHistory(bool force)
         {
             async Task ExecuteAsync()
             {
@@ -362,12 +358,7 @@ namespace Poltergeist
 
                 var session = CaptureAccountSession();
                 var accountName = string.IsNullOrEmpty(currentAccount.name) ? "(unknown)" : currentAccount.name;
-                Log.Write($"[History] RefreshHistory start force={force} currentAccount={accountName} currentPlatform={CurrentPlatform} platformsArg={platforms}");
-                List<PlatformKind> platformsList;
-                if (platforms == PlatformKind.None)
-                    platformsList = CurrentAccount.platforms.Split();
-                else
-                    platformsList = platforms.Split();
+                Log.Write($"[History] RefreshHistory start force={force} currentAccount={accountName} currentPlatform={CurrentPlatform}");
 
                 lock (_refreshStatus)
                 {
@@ -396,10 +387,7 @@ namespace Poltergeist
                     }
                 }
 
-                foreach (var platform in platformsList)
-                {
-                    HistoryRefreshStarted?.Invoke(platform);
-                }
+                HistoryRefreshStarted?.Invoke(PlatformKind.Phantasma);
 
                 var wif = this.CurrentWif;
                 accountHistoryNotLoaded = false; // First refresh attempt for this wallet has been triggered.
@@ -436,8 +424,7 @@ namespace Poltergeist
                         });
                     }
 
-                    var platformsLabel = string.Join(",", platformsList);
-                    Log.Write($"[History] RefreshHistory success txCount={history.Count} platforms={platformsLabel}");
+                    Log.Write($"[History] RefreshHistory success txCount={history.Count}");
                     ReportWalletHistory(PlatformKind.Phantasma, history, session);
                 }
                 catch (OperationCanceledException)

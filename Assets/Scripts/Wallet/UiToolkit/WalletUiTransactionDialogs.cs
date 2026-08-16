@@ -327,9 +327,9 @@ namespace Poltergeist.UiToolkit
             if (string.IsNullOrEmpty(error) && confirmationRefreshBalance)
             {
                 var accountManager = accountProvider();
-                accountManager?.RefreshBalances(true, PlatformKind.None, () =>
+                accountManager?.RefreshBalances(true, () =>
                 {
-                    accountManager.RefreshHistory(true, accountManager.CurrentPlatform);
+                    accountManager.RefreshHistory(true);
                     tcs?.TrySetResult((hash, txResult, error));
                 });
                 return;
@@ -337,7 +337,7 @@ namespace Poltergeist.UiToolkit
 
             if (string.IsNullOrEmpty(error))
             {
-                accountProvider()?.RefreshHistory(true, accountProvider()?.CurrentPlatform ?? PlatformKind.None);
+                accountProvider()?.RefreshHistory(true);
             }
 
             tcs?.TrySetResult((hash, txResult, error));

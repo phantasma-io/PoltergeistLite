@@ -130,30 +130,25 @@ namespace Poltergeist
                 NftImages.Clear(symbol);
             }
 
-            var platforms = CurrentAccount.platforms.Split();
-            foreach (var platform in platforms)
+            // NFTs exist only on Phantasma. The old loop over the platforms of the account skipped
+            // every other entry in any case.
+            const PlatformKind platform = PlatformKind.Phantasma;
+
+            // A refresh starts the walk again, with a new cursor and a new list. The list in memory
+            // is replaced one page at a time, which keeps the grid responsive. Items that were
+            // just minted or transferred therefore appear without a separate comparison pass.
+            lock (_nftCacheLock)
             {
-                if (platform != PlatformKind.Phantasma)
-                {
-                    continue;
-                }
-
-                // A refresh restarts the walk: fresh cursor, fresh list. The in-memory list is
-                // replaced page by page (publish-per-page keeps the grid responsive), so newly
-                // minted or transferred instances are picked up without a separate diff pass.
-                lock (_nftCacheLock)
-                {
-                    _nftPageProgress[(platform, normalizedSymbol)] = new NftPageProgress();
-                    _nfts[(platform, normalizedSymbol)] = new List<TokenDataResult>();
-                    _roms[(platform, normalizedSymbol)] = new Dictionary<string, IRom>();
-                }
-
-                SetNftDescriptionsLoaded(platform, normalizedSymbol, false);
-
-                var total = GetNftTotalCount(normalizedSymbol);
-                var target = total <= EagerNftLoadThreshold ? total : (int)NftPageSize;
-                RequestNftsUpTo(normalizedSymbol, Math.Max(target, 1));
+                _nftPageProgress[(platform, normalizedSymbol)] = new NftPageProgress();
+                _nfts[(platform, normalizedSymbol)] = new List<TokenDataResult>();
+                _roms[(platform, normalizedSymbol)] = new Dictionary<string, IRom>();
             }
+
+            SetNftDescriptionsLoaded(platform, normalizedSymbol, false);
+
+            var total = GetNftTotalCount(normalizedSymbol);
+            var target = total <= EagerNftLoadThreshold ? total : (int)NftPageSize;
+            RequestNftsUpTo(normalizedSymbol, Math.Max(target, 1));
         }
 
         /// <summary>
