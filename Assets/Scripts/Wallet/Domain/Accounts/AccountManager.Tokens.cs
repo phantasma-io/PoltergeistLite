@@ -156,25 +156,34 @@ namespace Poltergeist
         private async Task TokensReinitRoutineAsync(CancellationToken cancellationToken)
         {
             tokensReinitInProgress = true;
-            var tokens = await GetTokensAsync(cancellationToken);
-            if (tokens.Length > 0)
+            try
             {
-                lock (Tokens.__lockObj)
+                var tokens = await GetTokensAsync(cancellationToken);
+                if (tokens.Length > 0)
                 {
-                    Tokens.Init(tokens);
+                    lock (Tokens.__lockObj)
+                    {
+                        Tokens.Init(tokens);
+                    }
+
+                    if (TextureProvider.Instance != null)
+                    {
+                        TextureProvider.Instance.UnloadTokens();
+                    }
+
                 }
 
-                if (TextureProvider.Instance != null)
-                {
-                    TextureProvider.Instance.UnloadTokens();
-                }
+                _priceCache.ResetCurrency();
 
+                Status = "ok";
             }
-
-            _priceCache.ResetCurrency();
-
-            Status = "ok";
-            tokensReinitInProgress = false;
+            finally
+            {
+                // Cleared in finally. An unexpected exception out of the fetch or the init used to
+                // leave this flag set. Every balance refresh then stopped and waited for a token
+                // reload that would not run again before a restart.
+                tokensReinitInProgress = false;
+            }
 
             // The token data is ready again, so the prices are refreshed and the amounts in money
             // can be shown right away.
