@@ -152,12 +152,18 @@ public static class TtrsStore
 
         try
         {
+            // The POST helper of the SDK takes no timeout, so the limit comes from cancelling the
+            // coroutine around it. A connection to the store that hangs must not hold up the NFT
+            // page that waits for this call.
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(NetworkRetryPolicy.BlockingRequestTimeoutSeconds));
+
             var response = await WebClientAsync.PostAsync<Dictionary<string, Nft>>(
                 url,
                 "{\"ids\":[" + idList + "]}",
                 NetworkRetryPolicy.Retries,
                 NetworkRetryPolicy.RetryDelay,
-                cancellationToken);
+                timeoutCts.Token);
             if (response != null)
             {
                 LoadStoreNftFromApiResponse(response, onItemLoadedCallback);
@@ -182,6 +188,15 @@ public static class TtrsStore
                     Cache.Add("ttrs-store-nft", Cache.FileType.JSON, JsonConvert.SerializeObject(storeNft, Formatting.Indented));
                 }
             }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The timeout set here ran out, and the caller has not cancelled anything. This is
+            // treated like any other failure of the store, so the NFTs are shown without the extra
+            // data from TTRS.
+            // A cancellation by the caller is passed on instead, because then the whole page walk
+            // is being given up.
+            Log.Write("LoadStoreNft() timed out.");
         }
         catch (PhantasmaRequestException ex)
         {

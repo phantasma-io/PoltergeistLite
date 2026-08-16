@@ -186,9 +186,12 @@ public static class GameStore
 
         try
         {
+            // A timeout is set here on purpose. The value 0 means the SDK waits without end, and a
+            // connection to the store that hangs would hold up the NFT page that waits for this
+            // call.
             var response = await WebClientAsync.GetAsync<GameNftApiResponse>(
                 url + idList,
-                0,
+                NetworkRetryPolicy.BlockingRequestTimeoutSeconds,
                 NetworkRetryPolicy.Retries,
                 NetworkRetryPolicy.RetryDelay,
                 cancellationToken);
