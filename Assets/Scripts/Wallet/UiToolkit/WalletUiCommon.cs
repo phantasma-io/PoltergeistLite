@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -36,7 +37,10 @@ namespace Poltergeist.UiToolkit
             public int Version;
         }
 
-        private static readonly Dictionary<Label, StatusLabelState> StatusStates = new Dictionary<Label, StatusLabelState>();
+        // A weak table on purpose. A status label lives as long as its screen. An ordinary
+        // dictionary kept every label that ever went through UpdateStatusLabel alive, together with
+        // the work scheduled for it.
+        private static readonly ConditionalWeakTable<Label, StatusLabelState> StatusStates = new ConditionalWeakTable<Label, StatusLabelState>();
         internal static Texture2D CopyIcon => copyIcon ??= Resources.Load<Texture2D>("Common/Icons/copy");
 
         internal static HeaderElements BuildHeader(VisualElement rightContent = null)
@@ -61,12 +65,7 @@ namespace Poltergeist.UiToolkit
                     paddingBottom = 8,
                     flexDirection = FlexDirection.Column,
                     justifyContent = Justify.Center,
-                    position = Position.Relative,
-                    backgroundImage = new StyleBackground(),
-                    borderTopColor = WalletUiTheme.HeaderBorder,
-                    borderBottomColor = WalletUiTheme.HeaderBorder,
-                    borderLeftColor = WalletUiTheme.HeaderBorder,
-                    borderRightColor = WalletUiTheme.HeaderBorder
+                    position = Position.Relative
                 }
             };
             ApplyDefaultFont(header);
@@ -405,7 +404,7 @@ namespace Poltergeist.UiToolkit
                 originalParent.Insert(safeIndex, child);
             }
 
-            void ApplyLayout(float width)
+            void ApplyLayout()
             {
                 var compact = IsCompactWidth(headerRoot, compactThreshold);
                 if (compact)
@@ -439,8 +438,8 @@ namespace Poltergeist.UiToolkit
                 }
             }
 
-            headerRoot.RegisterCallback<GeometryChangedEvent>(evt => ApplyLayout(evt.newRect.width));
-            ApplyLayout(headerRoot.resolvedStyle.width);
+            headerRoot.RegisterCallback<GeometryChangedEvent>(_ => ApplyLayout());
+            ApplyLayout();
         }
 
         // Shared status strip builder to keep status messages visually consistent across screens.
@@ -478,13 +477,7 @@ namespace Poltergeist.UiToolkit
 
         private static StatusLabelState GetStatusState(Label label)
         {
-            if (!StatusStates.TryGetValue(label, out var state))
-            {
-                state = new StatusLabelState();
-                StatusStates[label] = state;
-            }
-
-            return state;
+            return StatusStates.GetOrCreateValue(label);
         }
 
         private static void CancelScheduledClear(StatusLabelState state)
@@ -1775,6 +1768,9 @@ namespace Poltergeist.UiToolkit
 
         internal static VisualElement CreateModalPanel(float width = 720f, float maxWidth = 900f)
         {
+            // The border, the corner radius and the background all come from ApplyCardStyle below.
+            // The style block used to set them here as well, and every one of those values was
+            // overwritten a moment later.
             var panel = new VisualElement
             {
                 style =
@@ -1785,18 +1781,6 @@ namespace Poltergeist.UiToolkit
                     paddingRight = 22,
                     paddingTop = 18,
                     paddingBottom = 18,
-                    borderTopLeftRadius = WalletUiTheme.RadiusLarge,
-                    borderTopRightRadius = WalletUiTheme.RadiusLarge,
-                    borderBottomLeftRadius = WalletUiTheme.RadiusLarge,
-                    borderBottomRightRadius = WalletUiTheme.RadiusLarge,
-                    borderLeftWidth = 1,
-                    borderRightWidth = 1,
-                    borderTopWidth = 1,
-                    borderBottomWidth = 1,
-                    borderLeftColor = WalletUiTheme.CardBorder,
-                    borderRightColor = WalletUiTheme.CardBorder,
-                    borderTopColor = WalletUiTheme.HighlightEdge,
-                    borderBottomColor = WalletUiTheme.CardBorder,
                     flexDirection = FlexDirection.Column,
                     alignItems = Align.Stretch
                 }

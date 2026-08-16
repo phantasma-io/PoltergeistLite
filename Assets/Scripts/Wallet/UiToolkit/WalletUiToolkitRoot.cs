@@ -157,6 +157,7 @@ namespace Poltergeist.UiToolkit
             accountsView?.Dispose();
             balancesView?.Dispose();
             tokenView?.Dispose();
+            nftView?.Dispose();
             historyView?.Dispose();
             accountView?.Dispose();
             settingsView?.Dispose();
@@ -175,6 +176,7 @@ namespace Poltergeist.UiToolkit
             accountsView = null;
             balancesView = null;
             tokenView = null;
+            nftView = null;
             historyView = null;
             accountView = null;
             settingsView = null;
@@ -551,91 +553,39 @@ namespace Poltergeist.UiToolkit
             }
         }
 
+        // Shows exactly one screen and hides the other six. Each screen used to carry its own copy
+        // of this choice, and the copies came to differ, the same way the list of screens to dispose
+        // did. The NFT screen was missing from one of them.
+        private void SwitchTo(VisualElement activeRoot)
+        {
+            foreach (var screenRoot in new[] { accountsRoot, balancesRoot, tokenRoot, nftRoot, historyRoot, accountRoot, settingsRoot })
+            {
+                if (screenRoot != null)
+                {
+                    screenRoot.style.display = screenRoot == activeRoot ? DisplayStyle.Flex : DisplayStyle.None;
+                }
+            }
+        }
+
         private void ShowAccounts()
         {
             WalletUiBridge.Unregister(uiBridge);
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.Flex;
-            }
+            SwitchTo(accountsRoot);
             accountsView?.ClearStatus();
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
-            Log.Write($"{LogPrefix}ShowAccounts done. accountsVisible={accountsRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowAccounts done.");
         }
 
         private void ShowBalances()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.Flex;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
+            SwitchTo(balancesRoot);
             Log.Write($"{LogPrefix}ShowBalances invoked; refreshing balances view.");
             balancesView?.MarkAsActive();
             balancesView?.OnAccountsReady();
             balancesView?.ForceRefresh();
             accountView?.OnAccountsReady();
             settingsView?.OnAccountsReady();
-            Log.Write($"{LogPrefix}ShowBalances done. balancesVisible={balancesRoot?.style.display} accountsVisible={accountsRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowBalances done.");
         }
 
         private void ShowToken(string symbol)
@@ -649,41 +599,7 @@ namespace Poltergeist.UiToolkit
 
             EnsureUiBridgeRegistered();
             var isFungible = IsFungibleSymbol(symbol);
-
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = isFungible ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = isFungible ? DisplayStyle.None : DisplayStyle.Flex;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
+            SwitchTo(isFungible ? tokenRoot : nftRoot);
 
             if (isFungible)
             {
@@ -698,50 +614,16 @@ namespace Poltergeist.UiToolkit
                 nftView?.OnAccountsReady();
             }
 
-            Log.Write($"{LogPrefix}ShowToken done. symbol={symbol} fungible={isFungible} tokenVisible={tokenRoot?.style.display} nftVisible={nftRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowToken done. symbol={symbol} fungible={isFungible}");
         }
 
         private void ShowNftDashboard()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.Flex;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
+            SwitchTo(nftRoot);
             nftView?.MarkAsActive();
             nftView?.OnAccountsReady();
-            Log.Write($"{LogPrefix}ShowNftDashboard done. nftVisible={nftRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowNftDashboard done.");
         }
 
         private bool IsFungibleSymbol(string symbol)
@@ -802,131 +684,31 @@ namespace Poltergeist.UiToolkit
         private void ShowHistory()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.Flex;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
+            SwitchTo(historyRoot);
             historyView?.MarkAsActive();
             historyView?.ForceRefresh();
             historyView?.OnAccountsReady();
             accountView?.OnAccountsReady();
             settingsView?.OnAccountsReady();
-            Log.Write($"{LogPrefix}ShowHistory done. historyVisible={historyRoot?.style.display} balancesVisible={balancesRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowHistory done.");
         }
 
         private void ShowAccount()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.Flex;
-            }
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
+            SwitchTo(accountRoot);
             accountView?.OnAccountsReady();
             accountView?.MarkAsActive();
-            Log.Write($"{LogPrefix}ShowAccount done. accountVisible={accountRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowAccount done.");
         }
 
         private void ShowSettings()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.Flex;
-            }
-
+            SwitchTo(settingsRoot);
             settingsView?.OnAccountsReady();
             settingsView?.MarkAsActive();
-            Log.Write($"{LogPrefix}ShowSettings done. settingsVisible={settingsRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowSettings done.");
         }
 
         private static bool ShouldForceSettings(AccountManager accountManager)

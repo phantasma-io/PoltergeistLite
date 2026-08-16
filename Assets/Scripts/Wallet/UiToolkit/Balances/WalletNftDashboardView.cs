@@ -769,15 +769,45 @@ namespace Poltergeist.UiToolkit.Balances
             clearSelectionButton = WalletUiCommon.CreateSecondaryButton("Clear selection", () => RunSafeAsync(ClearSelectionAsync).Forget(ex => Log.WriteWarning($"{LogPrefix}Clear selection failed: {ex}")), 14, 32);
             clearSelectionButton.style.minWidth = 180;
 
-            filtersButtonRow.Add(selectAllButton);
-            filtersButtonRow.Add(invertSelectionButton);
-            filtersButtonRow.Add(clearSelectionButton);
+            // The selection buttons and the contract button sit in groups of their own, because
+            // ApplyFiltersLayout moves them around depending on the width of the screen, and it
+            // stops early when those groups are not there.
+            // A refactoring once removed these containers. The two fields were then never assigned,
+            // which is what the CS0649 warnings had been saying for a long time, and the compact
+            // layout did nothing at all.
+            filtersSelectionGroup = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    flexWrap = Wrap.Wrap,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.FlexStart
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(filtersSelectionGroup);
+            filtersSelectionGroup.Add(selectAllButton);
+            filtersSelectionGroup.Add(invertSelectionButton);
+            filtersSelectionGroup.Add(clearSelectionButton);
+            filtersButtonRow.Add(filtersSelectionGroup);
 
             contractInfoButton = WalletUiCommon.CreateSecondaryButton("Contract info", () => OpenContractInfo(), 14, 32);
             contractInfoButton.style.minWidth = 180;
             filtersButtonSpacer = new HSpacer();
             filtersButtonRow.Add(filtersButtonSpacer);
-            filtersButtonRow.Add(contractInfoButton);
+
+            filtersContractGroup = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.FlexStart
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(filtersContractGroup);
+            filtersContractGroup.Add(contractInfoButton);
+            filtersButtonRow.Add(filtersContractGroup);
 
             panel.Add(filtersButtonRow);
             panel.RegisterCallback<GeometryChangedEvent>(_ => ApplyFiltersLayout());

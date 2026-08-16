@@ -228,19 +228,7 @@ namespace Poltergeist.UiToolkit.Accounts
                     borderTopLeftRadius = WalletUiTheme.RadiusMedium,
                     borderTopRightRadius = WalletUiTheme.RadiusMedium,
                     borderBottomLeftRadius = WalletUiTheme.RadiusMedium,
-                    borderBottomRightRadius = WalletUiTheme.RadiusMedium,
-                    borderLeftWidth = 0,
-                    borderRightWidth = 0,
-                    borderTopWidth = 0,
-                    borderBottomWidth = 0,
-                    borderLeftColor = Color.clear,
-                    borderRightColor = Color.clear,
-                    borderTopColor = Color.clear,
-                    borderBottomColor = Color.clear,
-                    paddingTop = 0,
-                    paddingBottom = 0,
-                    paddingLeft = 0,
-                    paddingRight = 0
+                    borderBottomRightRadius = WalletUiTheme.RadiusMedium
                 }
             };
             ApplyDefaultFont(qrImage);

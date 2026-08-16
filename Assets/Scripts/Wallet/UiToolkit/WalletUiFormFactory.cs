@@ -360,7 +360,6 @@ namespace Poltergeist.UiToolkit
         }
 
         private static VisualElement activeDropdownOverlay;
-        private static PopupField<string> activeDropdownField;
 
         private static void ShowDropdownMenu(PopupField<string> dropdown, Action<int> onChanged)
         {
@@ -434,7 +433,6 @@ namespace Poltergeist.UiToolkit
             WalletUiCommon.ApplyDefaultFont(scroll);
             scroll.pickingMode = PickingMode.Position;
             scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
-            scroll.verticalScrollerVisibility = ScrollerVisibility.Auto;
 
             var choices = dropdown.choices ?? new List<string>();
             if (choices.Count == 0)
@@ -496,7 +494,6 @@ namespace Poltergeist.UiToolkit
             menu.style.width = worldBound.width;
 
             activeDropdownOverlay = overlay;
-            activeDropdownField = dropdown;
         }
 
         private static void CloseDropdownMenu()
@@ -510,7 +507,6 @@ namespace Poltergeist.UiToolkit
                 }
                 activeDropdownOverlay = null;
             }
-            activeDropdownField = null;
         }
     }
 }

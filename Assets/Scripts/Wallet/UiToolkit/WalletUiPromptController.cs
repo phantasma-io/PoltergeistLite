@@ -78,6 +78,9 @@ namespace Poltergeist.UiToolkit
             this.applyDefaultFont(warningLabel);
             panel.Insert(panel.IndexOf(inputField), warningLabel);
             panel.Insert(panel.IndexOf(inputField), validationLabel);
+            // Registered once, here. Doing it in ConfigureInput added one more callback to the
+            // shared field for every prompt the user had ever seen.
+            inputField.RegisterValueChangedCallback(evt => UpdateWarnings(evt.newValue ?? string.Empty));
             panel.style.display = DisplayStyle.None;
             host.style.flexGrow = 1;
             host.style.justifyContent = Justify.Center;
@@ -154,7 +157,6 @@ namespace Poltergeist.UiToolkit
             inputField.visible = hasInput;
             inputField.SetEnabled(hasInput);
             WalletUiCommon.StyleModalInput(inputField, multiline, multiline ? 80 : 40);
-            inputField.RegisterValueChangedCallback(evt => UpdateWarnings(evt.newValue ?? string.Empty));
             UpdateWarnings(initialValue ?? string.Empty);
         }
 

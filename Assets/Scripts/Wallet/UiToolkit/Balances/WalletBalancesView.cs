@@ -146,10 +146,6 @@ namespace Poltergeist.UiToolkit.Balances
             content.Add(listWrapper);
 
             var footer = WalletUiCommon.BuildWalletNavBar(out navBalances, out navHistory, out navAccount, out navExit, () => onShowBalances?.Invoke(), () => onShowHistory?.Invoke(), () => onShowAccount?.Invoke(), () => onExit?.Invoke());
-            if (navExit != null)
-            {
-                navExit.text = "Wallets";
-            }
             footer.style.flexShrink = 0;
             content.Add(footer);
 
@@ -170,7 +166,6 @@ namespace Poltergeist.UiToolkit.Balances
         {
             uiSignals.BalancesUpdated -= OnBalancesUpdated;
             uiSignals.BalancesRefreshStarted -= OnBalancesRefreshStarted;
-            refreshButton.clicked -= OnRefreshClicked;
         }
 
         private void RequestInitialRefresh()
@@ -550,7 +545,7 @@ namespace Poltergeist.UiToolkit.Balances
                         flexShrink = 0
                     }
                 };
-                var openButton = WalletUiCommon.CreateOutlineButton(entry.Fungible ? "Open Asset" : "Open Asset", () => OpenToken(entry.Symbol), 14, 32);
+                var openButton = WalletUiCommon.CreateOutlineButton("Open Asset", () => OpenToken(entry.Symbol), 14, 32);
                 openButton.style.minWidth = 120;
                 openButton.style.paddingLeft = 14;
                 openButton.style.paddingRight = 14;
