@@ -101,7 +101,17 @@ The Phoenix team", "Notice");
             PlayerPrefs.SetInt(WalletVersionTag, 3);
             MemoryStream stream = new MemoryStream();
             BinaryWriter writer = new BinaryWriter(stream);
-            Accounts.ForEach(acc => acc.version = 3);
+            // Account is a struct, so List.ForEach hands the lambda a copy. Writing the version
+            // there was lost, and an account the user never opened kept being stored in the old
+            // version 2 form, without the N3 address and the version fields.
+            // The version is therefore written back through the indexer, so every stored account
+            // uses the version 3 form. The reader accepts both forms.
+            for (var i = 0; i < Accounts.Count; i++)
+            {
+                var account = Accounts[i];
+                account.version = 3;
+                Accounts[i] = account;
+            }
 
             writer.WriteVarInt(Accounts.Count);
             foreach (var account in Accounts)
