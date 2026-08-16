@@ -15,7 +15,10 @@ namespace Poltergeist
     // forwarders so its public surface is unchanged.
     public class HiddenWalletStore
     {
-        private const string StorageTag = "wallet.hidden.phantasma";
+        // This is public because resetting the settings keeps this key, together with the wallet
+        // list. Which wallets are hidden is data about the user's wallets and not a setting. See
+        // WalletSettingsActions.ResetSettingsToDefaults.
+        public const string StorageTag = "wallet.hidden.phantasma";
 
         private readonly HashSet<string> _hidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private readonly Func<IEnumerable<Account>> _accounts;

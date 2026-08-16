@@ -25,6 +25,10 @@ namespace Poltergeist
 {
     public partial class AccountManager
     {
+        // An untouched copy of stored wallet data that could not be read. It is kept so that a
+        // later save cannot destroy the only record left of the user's wallets. See Start().
+        public const string WalletBackupTag = "wallet.list.backup";
+
         // Start is called before the first frame update
         void Start()
         {
@@ -48,9 +52,9 @@ namespace Poltergeist
 
             if (!string.IsNullOrEmpty(wallets))
             {
-                var bytes = Base16.Decode(wallets);
                 try
                 {
+                    var bytes = Base16.Decode(wallets);
                     List<Account> accountsTemp = new List<Account>();
                     var reader = new BinaryReader(new MemoryStream(bytes));
                     var size = reader.ReadVarInt();
@@ -66,6 +70,17 @@ namespace Poltergeist
                 catch (Exception e)
                 {
                     Log.WriteFatalError("Error deserializing accounts: " + e);
+                    // The stored data is still whole in PlayerPrefs at this moment. The wallet,
+                    // however, starts with an empty list, and the next SaveAccounts would write
+                    // that empty list over it. Every stored wallet would be gone, with no message.
+                    // The untouched data is therefore copied to a second key, where it can still be
+                    // recovered, and the user is told instead of being left in the dark.
+                    PlayerPrefs.SetString(WalletBackupTag, wallets);
+                    PlayerPrefs.Save();
+                    WalletApplicationContext.Instance.Messages.Push(
+                        "The stored wallet list could not be read and appears damaged.\n\n" +
+                        "A backup copy of the raw data was preserved on this device. Do NOT create or import new wallets before contacting support, and make sure you have your seed phrases or private keys backed up.",
+                        "Wallet storage problem", MessageKind.Error);
                 }
             }
 

@@ -59,11 +59,18 @@ namespace Poltergeist.Wallet
 
             var walletsVersion = PlayerPrefs.GetInt(AccountManager.WalletVersionTag);
             var wallets = PlayerPrefs.GetString(AccountManager.WalletTag, string.Empty);
+            // The list of hidden wallets is data about the user's wallets and not a setting.
+            // Clearing it here showed every wallet the user had hidden, and said nothing about it.
+            var hiddenWallets = PlayerPrefs.GetString(HiddenWalletStore.StorageTag, string.Empty);
 
             PlayerPrefs.DeleteAll();
 
             PlayerPrefs.SetInt(AccountManager.WalletVersionTag, walletsVersion);
             PlayerPrefs.SetString(AccountManager.WalletTag, wallets);
+            if (!string.IsNullOrEmpty(hiddenWallets))
+            {
+                PlayerPrefs.SetString(HiddenWalletStore.StorageTag, hiddenWallets);
+            }
 
             accountManager.Settings.Load();
             accountManager.UpdateRPCURL();
