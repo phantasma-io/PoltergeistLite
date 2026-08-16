@@ -1469,15 +1469,44 @@ namespace Poltergeist.UiToolkit.Balances
 
         private string SumFiat(string availableFiat, string stakedFiat)
         {
-            // Both values already come preformatted; we can only sum if both parse cleanly to decimal.
-            if (decimal.TryParse(availableFiat?.Replace("$", string.Empty).Replace(",", string.Empty), NumberStyles.Any, CultureInfo.InvariantCulture, out var available) &&
-                decimal.TryParse(stakedFiat?.Replace("$", string.Empty).Replace(",", string.Empty), NumberStyles.Any, CultureInfo.InvariantCulture, out var staked))
+            // Both values are text made by GetTokenWorth. It writes the amount, then the currency,
+            // with invariant separators.
+            // The old code removed only the "$" sign, and every other currency symbol then broke the
+            // parsing. It also removed every comma, which destroys an amount whose decimal mark is a
+            // comma. Keeping the digits and the invariant dot alone handles both cases.
+            if (TryParseFiat(availableFiat, out var available) && TryParseFiat(stakedFiat, out var staked))
             {
                 var total = available + staked;
-                return $"≈ {WalletAmountFormatter.Format(total, MoneyFormatType.Standard)} $";
+                var currency = ExtractCurrencySuffix(availableFiat) ?? "$";
+                return $"≈ {WalletAmountFormatter.Format(total, MoneyFormatType.Standard)} {currency}";
             }
 
             return availableFiat ?? stakedFiat ?? string.Empty;
+        }
+
+        private static bool TryParseFiat(string value, out decimal amount)
+        {
+            amount = 0m;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            var digits = new string(value.Where(ch => char.IsDigit(ch) || ch == '.').ToArray());
+            return decimal.TryParse(digits, NumberStyles.Number, CultureInfo.InvariantCulture, out amount);
+        }
+
+        // The currency GetTokenWorth wrote after the amount. From "12.34 €" it returns "€".
+        private static string ExtractCurrencySuffix(string value)
+        {
+            var trimmed = value?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                return null;
+            }
+
+            var suffix = new string(trimmed.Reverse().TakeWhile(ch => !char.IsDigit(ch) && ch != '.').Reverse().ToArray()).Trim();
+            return string.IsNullOrEmpty(suffix) ? null : suffix;
         }
 
         private string BuildStakeCaption(WalletBalanceEntry entry, uint decimals)
