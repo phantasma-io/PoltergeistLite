@@ -778,6 +778,20 @@ namespace Poltergeist
             sb.AppendLine($"To: {FormatCarbonAddress(to)}");
         }
 
+        private static void AppendCarbonFungibleBurn(StringBuilder sb, ulong tokenId, BigInteger amount, Bytes32 from)
+        {
+            var formattedAmount = FormatCarbonAmount(amount, tokenId, out var symbol);
+            sb.AppendLine($"★ Burn {formattedAmount} {symbol}");
+            sb.AppendLine($"From: {FormatCarbonAddress(from)}");
+        }
+
+        private static void AppendCarbonNonFungibleBurn(StringBuilder sb, ulong tokenId, ulong instanceId, Bytes32 from)
+        {
+            ResolveTokenByCarbonId(tokenId, out var symbol, out _);
+            sb.AppendLine($"★ Burn {symbol} NFT #{FormatCarbonInstanceId(instanceId)}");
+            sb.AppendLine($"From: {FormatCarbonAddress(from)}");
+        }
+
         private static string FormatMarketPrice(IntX price, ulong quoteTokenId, out string quoteSymbol)
         {
             ResolveTokenByCarbonId(quoteTokenId, out quoteSymbol, out var decimals);
@@ -1112,14 +1126,57 @@ namespace Poltergeist
                         sb.AppendLine($"To address: {Address.FromBytes(mint.to.bytes)}");
                         break;
                     }
+                // NFT transfers and burns arrive from dapps in these forms, and they reach the
+                // signing prompt as they are. The text "Call: <type>" tells the user nothing, and
+                // the fields of these messages can be read into a full sentence.
                 case TxTypes.TransferNonFungible_Single:
+                    {
+                        var transfer = (TxMsgTransferNonFungible_Single)txMsg.msg;
+                        AppendCarbonNonFungibleTransfer(sb, transfer.tokenId, new[] { transfer.instanceId }, txMsg.gasFrom, transfer.to);
+                        break;
+                    }
                 case TxTypes.TransferNonFungible_Single_GasPayer:
+                    {
+                        var transfer = (TxMsgTransferNonFungible_Single_GasPayer)txMsg.msg;
+                        AppendCarbonNonFungibleTransfer(sb, transfer.tokenId, new[] { transfer.instanceId }, transfer.from, transfer.to);
+                        break;
+                    }
                 case TxTypes.TransferNonFungible_Multi:
+                    {
+                        var transfer = (TxMsgTransferNonFungible_Multi)txMsg.msg;
+                        AppendCarbonNonFungibleTransfer(sb, transfer.tokenId, transfer.instanceIds, txMsg.gasFrom, transfer.to);
+                        break;
+                    }
                 case TxTypes.TransferNonFungible_Multi_GasPayer:
+                    {
+                        var transfer = (TxMsgTransferNonFungible_Multi_GasPayer)txMsg.msg;
+                        AppendCarbonNonFungibleTransfer(sb, transfer.tokenId, transfer.instanceIds, transfer.from, transfer.to);
+                        break;
+                    }
                 case TxTypes.BurnFungible:
+                    {
+                        var burn = (TxMsgBurnFungible)txMsg.msg;
+                        AppendCarbonFungibleBurn(sb, burn.tokenId, (BigInteger)burn.amount, txMsg.gasFrom);
+                        break;
+                    }
                 case TxTypes.BurnFungible_GasPayer:
+                    {
+                        var burn = (TxMsgBurnFungible_GasPayer)txMsg.msg;
+                        AppendCarbonFungibleBurn(sb, burn.tokenId, (BigInteger)burn.amount, burn.from);
+                        break;
+                    }
                 case TxTypes.BurnNonFungible:
+                    {
+                        var burn = (TxMsgBurnNonFungible)txMsg.msg;
+                        AppendCarbonNonFungibleBurn(sb, burn.tokenId, burn.instanceId, txMsg.gasFrom);
+                        break;
+                    }
                 case TxTypes.BurnNonFungible_GasPayer:
+                    {
+                        var burn = (TxMsgBurnNonFungible_GasPayer)txMsg.msg;
+                        AppendCarbonNonFungibleBurn(sb, burn.tokenId, burn.instanceId, burn.from);
+                        break;
+                    }
                 case TxTypes.Trade:
                     sb.AppendLine($"Call: {txMsg.type}");
                     break;

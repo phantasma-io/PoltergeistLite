@@ -261,5 +261,42 @@ namespace Phantasma.Tests
             var carbonIdValue = exception.GetType().GetProperty("CarbonId").GetValue(exception);
             Assert.AreEqual((ulong)missingCarbonId, carbonIdValue);
         }
+
+        [Test]
+        public async Task GetCarbonDescriptionAsync_DescribesANativeNftTransferAndBurn()
+        {
+            // The native NFT messages reach the signing prompt as they are. They have to describe
+            // what they do. Falling back to the text "Call: <type>" tells the user nothing, and
+            // nobody can agree to that.
+            var transfer = new TxMsg
+            {
+                type = TxTypes.TransferNonFungible_Multi,
+                gasFrom = Bytes32From(1),
+                payload = new SmallString("test"),
+                msg = new TxMsgTransferNonFungible_Multi
+                {
+                    to = Bytes32From(2),
+                    tokenId = 11,
+                    instanceIds = new ulong[] { 123, 456 }
+                }
+            };
+
+            var (transferDescription, transferError) = await GetCarbonDescriptionAsync(transfer);
+            Assert.IsNull(transferError);
+            StringAssert.Contains("Transfer GHOST NFTs #123, #456", transferDescription);
+            StringAssert.DoesNotContain("Call:", transferDescription);
+
+            var burn = new TxMsg
+            {
+                type = TxTypes.BurnNonFungible,
+                gasFrom = Bytes32From(3),
+                payload = new SmallString("test"),
+                msg = new TxMsgBurnNonFungible { tokenId = 11, instanceId = 777 }
+            };
+
+            var (burnDescription, burnError) = await GetCarbonDescriptionAsync(burn);
+            Assert.IsNull(burnError);
+            StringAssert.Contains("Burn GHOST NFT #777", burnDescription);
+        }
     }
 }
