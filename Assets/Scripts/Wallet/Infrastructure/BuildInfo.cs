@@ -46,17 +46,29 @@ namespace Poltergeist.Build
         {
             string filePath = Path.Combine(Application.streamingAssetsPath, path);
 
-            // add file prefix
             if (Application.platform != RuntimePlatform.Android)
             {
-                filePath = "file://" + filePath;
+                // On every platform except Android, StreamingAssets is an ordinary folder. The file
+                // is read directly, instead of keeping the main thread busy waiting for a
+                // UnityWebRequest.
+                try
+                {
+                    return File.Exists(filePath) ? File.ReadAllBytes(filePath) : Array.Empty<byte>();
+                }
+                catch (Exception)
+                {
+                    return Array.Empty<byte>();
+                }
             }
 
+            // On Android, StreamingAssets sit inside the APK and can only be read through
+            // UnityWebRequest. The wait here blocks on purpose. BuildTime is needed before the first
+            // scene runs, and the file is a few bytes, so the wait lasts about a millisecond.
             UnityWebRequest fileContent = UnityWebRequest.Get(filePath);
             fileContent.SendWebRequest();
             while (!fileContent.isDone) { }
 
-            return fileContent.downloadHandler.data;
+            return fileContent.downloadHandler.data ?? Array.Empty<byte>();
         }
     }
 
