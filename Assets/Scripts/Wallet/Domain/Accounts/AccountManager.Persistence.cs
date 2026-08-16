@@ -33,6 +33,9 @@ namespace Poltergeist
         void Start()
         {
             Settings.Load();
+            // The stored uiFramerate used to take effect only when the user saved the settings
+            // screen again. A saved value did nothing after a normal restart.
+            Settings.ApplyUiFramerate();
 
             if (AccountManager.Instance.Settings.initialWindowWidth > 0 && AccountManager.Instance.Settings.initialWindowHeight > 0)
             {

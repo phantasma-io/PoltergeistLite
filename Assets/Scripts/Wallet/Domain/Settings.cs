@@ -517,6 +517,35 @@ namespace Poltergeist
                 return Application.persistentDataPath;
             }
         }
+        // The vSync value the project ships with. It is saved before the first change, so that the
+        // value -1 can restore it.
+        private static int? defaultVSyncCount;
+
+        /// <summary>
+        /// Applies the frame rate from the settings. A positive number turns vSync off and sets that
+        /// rate. The value -1 restores what the project ships with.
+        /// </summary>
+        /// <remarks>
+        /// It is called at startup and from the settings screen. A saved rate used to do nothing
+        /// until the user typed it in again. Going back to -1 used to take effect only after a
+        /// restart.
+        /// </remarks>
+        public void ApplyUiFramerate()
+        {
+            defaultVSyncCount ??= QualitySettings.vSyncCount;
+
+            if (uiFramerate > 0)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = uiFramerate;
+            }
+            else
+            {
+                QualitySettings.vSyncCount = defaultVSyncCount.Value;
+                Application.targetFrameRate = -1;
+            }
+        }
+
         public string GetLastVisitedFolder()
         {
             return this.lastVisitedFolder;

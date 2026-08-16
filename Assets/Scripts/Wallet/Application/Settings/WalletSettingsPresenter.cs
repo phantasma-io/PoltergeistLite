@@ -201,11 +201,7 @@ namespace Poltergeist.Wallet
                 if (parsed is -1 or (>= 1 and <= 120))
                 {
                     settings.uiFramerate = parsed;
-                    if (settings.uiFramerate > 0)
-                    {
-                        QualitySettings.vSyncCount = 0;
-                        Application.targetFrameRate = settings.uiFramerate;
-                    }
+                    settings.ApplyUiFramerate();
                 }
             }
         }
