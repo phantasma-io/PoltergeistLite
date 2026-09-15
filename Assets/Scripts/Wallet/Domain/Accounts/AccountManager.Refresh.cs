@@ -214,46 +214,6 @@ namespace Poltergeist
                         knownNftTokens.Add((owned, nftToken));
                     }
 
-                    var nftBalances = await FetchConcurrentlyAsync(
-                        knownNftTokens,
-                        entry => AsyncPhantasma.FromApi<BalanceResult>(
-                            (onSuccess, onError) => phantasmaApi.GetTokenBalance(
-                                keys.Address.Text,
-                                entry.Owned.Symbol,
-                                DomainSettings.RootChainName,
-                                onSuccess,
-                                onError,
-                                timeout: WebClient.DefaultTimeout,
-                                retries: NetworkRetryPolicy.Retries),
-                            session.Token));
-
-                    for (var i = 0; i < knownNftTokens.Count; i++)
-                    {
-                        var owned = knownNftTokens[i].Owned;
-                        var nftToken = knownNftTokens[i].Token;
-                        var nftBalance = nftBalances[i];
-
-                        var count = ParseTokenAmount(nftBalance?.Amount, 0);
-                        if (count <= 0)
-                        {
-                            // The collection became empty between the page of the index and the
-                            // reading of the balance.
-                            continue;
-                        }
-
-                        balanceMap[owned.Symbol] = new Balance()
-                        {
-                            Symbol = owned.Symbol,
-                            Available = count,
-                            Staked = BigInteger.Zero,
-                            Claimable = BigInteger.Zero,
-                            Chain = nftBalance.Chain,
-                            Decimals = nftToken.Decimals,
-                            Burnable = nftToken.IsBurnable(),
-                            Fungible = false
-                        };
-                    }
-
                     var soulDecimals = Tokens.GetTokenDecimals("SOUL", PlatformKind.Phantasma);
                     var kcalDecimals = Tokens.GetTokenDecimals("KCAL", PlatformKind.Phantasma);
 
@@ -312,30 +272,102 @@ namespace Poltergeist
                         }
                     }
 
-                    balanceMap = balanceMap
-                        .OrderBy(b => b.Key != "SOUL")
-                        .ThenBy(b => b.Key != "KCAL")
-                        .ThenBy(b => b.Key)
-                        .ToDictionary(kv => kv.Key, kv => kv.Value);
-
-                    var state = new AccountState()
+                    // Builds the account state the screen is given. Both the early paint and the
+                    // final one call it, so the only difference between them is which rows
+                    // balanceMap holds at that moment. The order of the rows and the flags are the
+                    // same in both.
+                    // The rows are ordered into a local array, and balanceMap itself is left
+                    // alone, because the second wave of requests below still adds rows to it.
+                    AccountState BuildAccountState()
                     {
-                        platform = PlatformKind.Phantasma,
-                        address = info.Address,
-                        name = info.Name,
-                        balances = balanceMap.Values.ToArray(),
-                        flags = AccountFlags.None
-                    };
+                        var ordered = balanceMap
+                            .OrderBy(b => b.Key != "SOUL")
+                            .ThenBy(b => b.Key != "KCAL")
+                            .ThenBy(b => b.Key)
+                            .Select(kv => kv.Value)
+                            .ToArray();
 
-                    var soulMasterThreshold = WalletAmountParser.FromDecimal(SoulMasterStakeAmount, soulDecimals);
-                    if (stakedAmount >= soulMasterThreshold)
-                    {
-                        state.flags |= AccountFlags.Master;
+                        var built = new AccountState()
+                        {
+                            platform = PlatformKind.Phantasma,
+                            address = info.Address,
+                            name = info.Name,
+                            balances = ordered,
+                            flags = AccountFlags.None
+                        };
+
+                        var soulMasterThreshold = WalletAmountParser.FromDecimal(SoulMasterStakeAmount, soulDecimals);
+                        if (stakedAmount >= soulMasterThreshold)
+                        {
+                            built.flags |= AccountFlags.Master;
+                        }
+
+                        built.stakeTime = stakeTimestamp;
+                        return built;
                     }
 
-                    state.stakeTime = stakeTimestamp;
+                    // Shows what is known so far. Everything above came from the first wave of
+                    // requests, so the token balances and the staking figures are already final.
+                    // Only the NFT count of each collection is still missing. Publishing here puts
+                    // SOUL and KCAL on screen one wave earlier. The alternative is to hold the
+                    // whole answer back until the slowest collection replies.
+                    // The report is marked partial. The refresh therefore stays in progress, and
+                    // the completion callback is not used up. Someone may be waiting for the
+                    // refresh to end, as the transaction result dialog does, and that caller has
+                    // to see it end exactly once.
+                    // This is skipped when there is no second wave, because the event would then
+                    // be a duplicate of the final one.
+                    if (knownNftTokens.Count > 0)
+                    {
+                        ReportWalletBalance(PlatformKind.Phantasma, BuildAccountState(), session, partial: true);
+                    }
 
-                    ReportWalletBalance(PlatformKind.Phantasma, state, session);
+                    var nftBalances = await FetchConcurrentlyAsync(
+                        knownNftTokens,
+                        entry => AsyncPhantasma.FromApi<BalanceResult>(
+                            (onSuccess, onError) => phantasmaApi.GetTokenBalance(
+                                keys.Address.Text,
+                                entry.Owned.Symbol,
+                                DomainSettings.RootChainName,
+                                onSuccess,
+                                onError,
+                                timeout: WebClient.DefaultTimeout,
+                                retries: NetworkRetryPolicy.Retries),
+                            session.Token));
+
+                    if (!IsSessionCurrent(session, PlatformKind.Phantasma, info?.Address))
+                    {
+                        return;
+                    }
+
+                    for (var i = 0; i < knownNftTokens.Count; i++)
+                    {
+                        var owned = knownNftTokens[i].Owned;
+                        var nftToken = knownNftTokens[i].Token;
+                        var nftBalance = nftBalances[i];
+
+                        var count = ParseTokenAmount(nftBalance?.Amount, 0);
+                        if (count <= 0)
+                        {
+                            // The collection became empty between the page of the index and the
+                            // reading of the balance.
+                            continue;
+                        }
+
+                        balanceMap[owned.Symbol] = new Balance()
+                        {
+                            Symbol = owned.Symbol,
+                            Available = count,
+                            Staked = BigInteger.Zero,
+                            Claimable = BigInteger.Zero,
+                            Chain = nftBalance.Chain,
+                            Decimals = nftToken.Decimals,
+                            Burnable = nftToken.IsBurnable(),
+                            Fungible = false
+                        };
+                    }
+
+                    ReportWalletBalance(PlatformKind.Phantasma, BuildAccountState(), session);
                     SetBalanceError(PlatformKind.Phantasma, null, session);
 
                     if (missingTokens != null && missingTokens.Count > 0)

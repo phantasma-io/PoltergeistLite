@@ -290,21 +290,32 @@ namespace Poltergeist.UiToolkit.Balances
 
                 listView.Clear();
 
+                // The screen goes empty only when a refresh has nothing to show yet. As soon as
+                // the refresh produces rows, those rows stay on screen until it finishes, and the
+                // status line says that it is still running.
+                // Clearing the list on every refresh made an ordinary update look like a reload
+                // from nothing. It also threw away the first rows the wallet already had. The
+                // token balances and the staking figures are ready one wave of requests before
+                // the NFT counts of each collection arrive.
+                // A running refresh still wins over an old error message, the same as before.
                 if (snapshot.IsRefreshing)
                 {
-                    SetStatus("Fetching balances...");
-                    NotifyReady("refreshing");
-                    return;
+                    if (filteredBalances.Count == 0)
+                    {
+                        SetStatus("Fetching balances...");
+                        summaryLabel.text = string.Empty;
+                        NotifyReady("refreshing");
+                        return;
+                    }
                 }
-
-                if (snapshot.HasError)
+                else if (snapshot.HasError)
                 {
                     SetStatus(snapshot.ErrorMessage);
                     NotifyReady("error");
                     return;
                 }
 
-                SetStatus(string.Empty);
+                SetStatus(snapshot.IsRefreshing ? "Fetching balances..." : string.Empty);
                 summaryLabel.text = filteredBalances.Count == 1 ? "1 asset" : $"{filteredBalances.Count} assets";
 
                 foreach (var entry in filteredBalances)

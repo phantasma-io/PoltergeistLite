@@ -25,7 +25,15 @@ namespace Poltergeist
 {
     public partial class AccountManager
     {
-        private void ReportWalletBalance(PlatformKind platform, AccountState state, AccountSession session)
+        /// <param name="partial">
+        /// True for a report made while the refresh is still running. The state is published and
+        /// BalancesUpdated is raised, so the screen can show what is already known. The refreshing
+        /// flag stays set, and the completion callback is NOT used up. Both of those say that the
+        /// refresh is over, and they belong to the final report alone.
+        /// The progressive balance paint uses this. It shows the token balances before the NFT
+        /// counts have arrived.
+        /// </param>
+        private void ReportWalletBalance(PlatformKind platform, AccountState state, AccountSession session, bool partial = false)
         {
             try
             {
@@ -40,11 +48,15 @@ namespace Poltergeist
                     refreshStatus = _refreshStatus.ContainsKey(platform)
                         ? _refreshStatus[platform]
                         : new RefreshStatus();
-                    refreshStatus.BalanceRefreshing = false;
+                    if (!partial)
+                    {
+                        refreshStatus.BalanceRefreshing = false;
+                    }
+
                     _refreshStatus[platform] = refreshStatus;
                 }
 
-                Log.Write($"[Balances] ReportWalletBalance platform={platform} stateNull={state == null}"); //TODO Check if still needed once refactoring is over
+                Log.Write($"[Balances] ReportWalletBalance platform={platform} partial={partial} stateNull={state == null}"); //TODO Check if still needed once refactoring is over
 
                 if (state != null)
                 {
@@ -64,13 +76,16 @@ namespace Poltergeist
                     _states[platform] = state;
                 }
 
-                var temp = refreshStatus.BalanceRefreshCallback;
-                lock (_refreshStatus)
+                if (!partial)
                 {
-                    refreshStatus.BalanceRefreshCallback = null;
-                    _refreshStatus[platform] = refreshStatus;
+                    var temp = refreshStatus.BalanceRefreshCallback;
+                    lock (_refreshStatus)
+                    {
+                        refreshStatus.BalanceRefreshCallback = null;
+                        _refreshStatus[platform] = refreshStatus;
+                    }
+                    temp?.Invoke();
                 }
-                temp?.Invoke();
 
                 Log.Write($"[Balances] Invoking BalancesUpdated for {platform} (subscribers: {BalancesUpdated?.GetInvocationList()?.Length ?? 0})"); //TODO Check if still needed once refactoring is over
                 BalancesUpdated?.Invoke(platform);
