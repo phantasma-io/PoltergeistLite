@@ -1046,6 +1046,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             btn.style.unityTextAlign = TextAnchor.MiddleCenter;
             MakeButtonNonNavigable(btn);
+            AttachClickDiagnostics(btn, text);
             btn.clicked += () => onClick?.Invoke();
             return btn;
         }
@@ -1083,6 +1084,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             btn.style.unityTextAlign = TextAnchor.MiddleCenter;
             MakeButtonNonNavigable(btn);
+            AttachClickDiagnostics(btn, text);
             btn.clicked += () => onClick?.Invoke();
             return btn;
         }
@@ -1120,6 +1122,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             btn.style.unityTextAlign = TextAnchor.MiddleCenter;
             MakeButtonNonNavigable(btn);
+            AttachClickDiagnostics(btn, text);
             btn.clicked += () => onClick?.Invoke();
             return btn;
         }
@@ -1174,6 +1177,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             btn.style.unityTextAlign = TextAnchor.MiddleCenter;
             MakeButtonNonNavigable(btn);
+            AttachClickDiagnostics(btn, text);
             btn.clicked += () => onClick?.Invoke();
             return btn;
         }
@@ -1215,6 +1219,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             MakeButtonNonNavigable(btn);
             btn.tooltip = tooltip ?? string.Empty;
+            AttachClickDiagnostics(btn, tooltip ?? "icon");
             btn.clicked += () => onClick?.Invoke();
 
             if (icon == null)
@@ -1418,6 +1423,49 @@ namespace Poltergeist.UiToolkit
             }, TrickleDown.TrickleDown);
 
             return scroll;
+        }
+
+        /// <summary>
+        /// TEMPORARY diagnostic for the lost click. Sometimes the user clicks and the wallet never
+        /// acts on it. Remove this once the cause is known.
+        /// </summary>
+        /// <remarks>
+        /// Writes a log line for each of the three stages a UI Toolkit button click goes through.
+        /// The next lost click then says where it died, and nobody has to guess.
+        /// No line at all means the event never reached the panel, so it was lost below UI Toolkit.
+        /// A "down" line without an "up" line means the pointer capture was lost during the click.
+        /// A "down" and an "up" without a "click" mean that Clickable rejected it, because the
+        /// pointer left the element or the element moved away from under it.
+        /// Every line also carries the length of the frame it happened on. The theory still open is
+        /// that a click which starts and ends inside one long frame is never sampled. The UI
+        /// framerate setting accepts values down to 1, and a frame then lasts a whole second. The
+        /// log alone can now settle that theory. A manual trial cannot, because the fault only
+        /// shows up now and then.
+        /// The lines are written only in developer mode. The check runs for each event, not when
+        /// the handler is registered, so turning developer mode on takes effect without rebuilding
+        /// the screen.
+        /// </remarks>
+        private static void AttachClickDiagnostics(Button btn, string label)
+        {
+            if (btn == null)
+            {
+                return;
+            }
+
+            btn.RegisterCallback<PointerDownEvent>(_ => LogClickStage("down", label));
+            btn.RegisterCallback<PointerUpEvent>(_ => LogClickStage("up", label));
+            btn.clicked += () => LogClickStage("click", label);
+        }
+
+        private static void LogClickStage(string stage, string label)
+        {
+            if (AccountManager.Instance?.Settings?.devMode != true)
+            {
+                return;
+            }
+
+            Log.Write($"[ClickDiag] {stage} button='{label}' frame={Time.frameCount} " +
+                      $"frameMs={Time.unscaledDeltaTime * 1000f:F0} t={Time.realtimeSinceStartup:F3}");
         }
 
         private static void MakeButtonNonNavigable(Button btn)
