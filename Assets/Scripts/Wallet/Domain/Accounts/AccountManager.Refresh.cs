@@ -35,6 +35,12 @@ namespace Poltergeist
         // The user chooses the RPC address, so the wallet must not read without end against one.
         private const int AccountMaxPages = 200;
 
+        // The number of balance reads that may run at the same time during a refresh, one per NFT
+        // collection. The reason is the same as for the page bound above. The user chooses the
+        // endpoint, so the number of parallel requests is capped here. Otherwise it would follow
+        // the size of the account.
+        private const int BalanceFetchConcurrency = 8;
+
         // This is for Phantasma alone, on purpose. The other values of PlatformKind exist as
         // addresses derived from the same key. No balance can be read for them, and the old loop
         // over the platforms here was never used.
@@ -112,20 +118,6 @@ namespace Poltergeist
                 UpdateOpenAccount();
                 try
                 {
-                    var info = await AsyncPhantasma.FromApi<AccountInfoResult>(
-                        (onSuccess, onError) => phantasmaApi.GetAccountInfo(
-                            keys.Address.Text,
-                            onSuccess,
-                            onError,
-                            timeout: WebClient.DefaultTimeout,
-                            retries: NetworkRetryPolicy.Retries),
-                        session.Token);
-
-                    if (!IsSessionCurrent(session, PlatformKind.Phantasma, info?.Address))
-                    {
-                        return;
-                    }
-
                     // Balances come from two separate lists, and each one is read page by page.
                     // The first list carries the token balances with their amounts. The second
                     // lists the NFT collections in which this address owns at least one item.
@@ -135,10 +127,36 @@ namespace Poltergeist
                     // The ids of the single NFTs are deliberately not listed here. A collection can
                     // hold millions of them. The NFT tab asks for them page by page when it needs
                     // them.
-                    var fungibleBalances = await FetchFungibleBalancesAsync(keys.Address.Text, session.Token);
-                    var ownedNftTokens = await FetchOwnedNftTokensAsync(keys.Address.Text, session.Token);
+                    //
+                    // The account record and the two lists are three separate reads of one address,
+                    // so they are sent together instead of one after another. Every HTTP call in
+                    // this wallet is a coroutine, and a coroutine can only finish on a tick of the
+                    // player loop. A chain of requests therefore costs one frame per request on top
+                    // of its network time. With a low UI framerate that cost was larger than the
+                    // network time itself.
+                    // The session check now happens after the three reads join. A refresh for an
+                    // account the user has already left therefore wastes two reads that it used to
+                    // skip. In exchange, no refresh pays a network round trip for that check, and
+                    // almost every refresh is for the account the user is still on. Both lists
+                    // carry session.Token, so they stop with the session in any case.
+                    var accountInfoTask = AsyncPhantasma.FromApi<AccountInfoResult>(
+                        (onSuccess, onError) => phantasmaApi.GetAccountInfo(
+                            keys.Address.Text,
+                            onSuccess,
+                            onError,
+                            timeout: WebClient.DefaultTimeout,
+                            retries: NetworkRetryPolicy.Retries),
+                        session.Token);
+                    var fungibleBalancesTask = FetchFungibleBalancesAsync(keys.Address.Text, session.Token);
+                    var ownedNftTokensTask = FetchOwnedNftTokensAsync(keys.Address.Text, session.Token);
 
-                    if (!IsSessionCurrent(session, PlatformKind.Phantasma, info.Address))
+                    await Task.WhenAll(accountInfoTask, fungibleBalancesTask, ownedNftTokensTask);
+
+                    var info = await accountInfoTask;
+                    var fungibleBalances = await fungibleBalancesTask;
+                    var ownedNftTokens = await ownedNftTokensTask;
+
+                    if (!IsSessionCurrent(session, PlatformKind.Phantasma, info?.Address))
                     {
                         return;
                     }
@@ -172,9 +190,17 @@ namespace Poltergeist
 
                     }
 
-                    // Each owned NFT collection becomes one balance row; its instance count comes
-                    // from the token's balance row (the amount is exact regardless of collection
-                    // size, unlike the deprecated getAccount blob whose id list was capped).
+                    // Each owned NFT collection becomes one row on the balances screen. How many
+                    // items it holds comes from the balance of that token. That number is right
+                    // however large the collection is. The old getAccount record was not, because
+                    // it capped the list of ids it returned.
+                    // The list of owned collections carries the data of each token, but not how
+                    // many items this address owns. One read per collection is therefore
+                    // unavoidable. What is avoidable is sending them one at a time, which made the
+                    // refresh grow by one round trip and one frame for every collection.
+                    // So: find the known tokens first, then read all the counts in one capped
+                    // wave, then build the rows in the order of the list.
+                    var knownNftTokens = new List<(TokenResult Owned, TokenResult Token)>();
                     foreach (var owned in ownedNftTokens)
                     {
                         var nftToken = Tokens.GetToken(owned.Symbol, PlatformKind.Phantasma);
@@ -185,16 +211,27 @@ namespace Poltergeist
                             continue;
                         }
 
-                        var nftBalance = await AsyncPhantasma.FromApi<BalanceResult>(
+                        knownNftTokens.Add((owned, nftToken));
+                    }
+
+                    var nftBalances = await FetchConcurrentlyAsync(
+                        knownNftTokens,
+                        entry => AsyncPhantasma.FromApi<BalanceResult>(
                             (onSuccess, onError) => phantasmaApi.GetTokenBalance(
                                 keys.Address.Text,
-                                owned.Symbol,
+                                entry.Owned.Symbol,
                                 DomainSettings.RootChainName,
                                 onSuccess,
                                 onError,
                                 timeout: WebClient.DefaultTimeout,
                                 retries: NetworkRetryPolicy.Retries),
-                            session.Token);
+                            session.Token));
+
+                    for (var i = 0; i < knownNftTokens.Count; i++)
+                    {
+                        var owned = knownNftTokens[i].Owned;
+                        var nftToken = knownNftTokens[i].Token;
+                        var nftBalance = nftBalances[i];
 
                         var count = ParseTokenAmount(nftBalance?.Amount, 0);
                         if (count <= 0)
@@ -492,6 +529,55 @@ namespace Poltergeist
 
             Log.WriteWarning($"[Balances] {what}: stopped at the {AccountMaxPages}-page limit with {items.Count} items - the list may be incomplete.");
             return items;
+        }
+
+        /// <summary>
+        /// Runs <paramref name="fetch"/> for every item and keeps a limited number of requests
+        /// running at the same time. Returns the results in the order of the input.
+        /// </summary>
+        /// <remarks>
+        /// The number is limited on purpose. The user chooses the RPC URL, and it may point at a
+        /// small private node. A wallet that holds dozens of NFT collections must not open one
+        /// connection per collection at once.
+        /// Each worker takes the next index to process. The list is not split into fixed batches,
+        /// so one slow answer cannot hold up the items behind it.
+        /// A request that fails still fails the whole refresh, as it did when these ran one after
+        /// another. Task.WhenAll reports it once the running requests have finished.
+        /// </remarks>
+        private static async Task<TResult[]> FetchConcurrentlyAsync<TSource, TResult>(
+            IReadOnlyList<TSource> items,
+            Func<TSource, Task<TResult>> fetch)
+        {
+            var results = new TResult[items.Count];
+            if (items.Count == 0)
+            {
+                return results;
+            }
+
+            var nextIndex = -1;
+
+            async Task RunWorkerAsync()
+            {
+                while (true)
+                {
+                    var index = Interlocked.Increment(ref nextIndex);
+                    if (index >= items.Count)
+                    {
+                        return;
+                    }
+
+                    results[index] = await fetch(items[index]);
+                }
+            }
+
+            var workers = new Task[Math.Min(BalanceFetchConcurrency, items.Count)];
+            for (var i = 0; i < workers.Length; i++)
+            {
+                workers[i] = RunWorkerAsync();
+            }
+
+            await Task.WhenAll(workers);
+            return results;
         }
 
         private Task<List<BalanceResult>> FetchFungibleBalancesAsync(string address, CancellationToken cancellationToken)
