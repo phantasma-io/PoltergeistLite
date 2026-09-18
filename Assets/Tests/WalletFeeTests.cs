@@ -120,10 +120,17 @@ namespace Phantasma.Tests
             return (T)instance.GetType().GetProperty(name).GetValue(instance);
         }
 
-        private static object EstimateCarbon(object estimator, TxMsg tx, NativeFeeKind kind, NativeFeeParams p = null)
+        private static object EstimateCarbon(object estimator, TxMsg tx, FeePlanOptions options = null)
         {
             var method = EstimatorType.GetMethod("EstimateCarbonAsync");
-            return AwaitEstimate(method.Invoke(estimator, new object[] { tx, kind, p }));
+            return AwaitEstimate(method.Invoke(estimator, new object[] { tx, options }));
+        }
+
+        /// <summary>Returns the placeholder signatures the estimator builds for its Tier-2 dry-run.</summary>
+        private static Witness[] DummyWitnesses(TxMsg tx)
+        {
+            var method = EstimatorType.GetMethod("DummyWitnessesFor", BindingFlags.NonPublic | BindingFlags.Static);
+            return (Witness[])method.Invoke(null, new object[] { tx });
         }
 
         private static object EstimateScript(object estimator, byte[] script, byte[] payload, byte[] gasFrom,
@@ -133,7 +140,13 @@ namespace Phantasma.Tests
             return AwaitEstimate(method.Invoke(estimator, new object[] { "testnet", "main", script, payload, gasFrom, kind, p }));
         }
 
-        private static TxMsg MakeTransfer(string payload)
+        // The chain's own tokens, as the recorded config names them. Gas is token 1 and data is
+        // token 2. Their storage rows are free. That is why the token id decides whether a
+        // transfer has to put down a storage deposit.
+        private const ulong GasTokenId = 1;
+        private const ulong CustomTokenId = 7;
+
+        private static TxMsg MakeTransfer(string payload, ulong tokenId = GasTokenId)
         {
             return new TxMsg
             {
@@ -143,23 +156,43 @@ namespace Phantasma.Tests
                 msg = new TxMsgTransferFungible
                 {
                     to = Bytes32.Empty,
-                    tokenId = 1,
+                    tokenId = tokenId,
                     amount = 12345
                 }
             };
         }
 
-        // Every payload byte must enter the bill at exactly unitsPerByte * feeMultiplier kcal-base:
-        // under v2 the whole envelope is billed, so two transfers differing only in payload length
-        // must differ by precisely that delta. This executes the estimator's envelope measurement,
-        // not a reimplementation of it.
+        // Returns a batch of calls the planner does not recognise. The transaction has the same
+        // shape as the wallet's own multi burn. A Call_Multi message carries a list of signatures,
+        // and nothing in the message says how long that list will be.
+        private static TxMsg MakeCallMulti(int callCount)
+        {
+            var calls = new TxMsgCall[callCount];
+            for (var i = 0; i < callCount; i++)
+            {
+                calls[i] = new TxMsgCall { moduleId = 999, methodId = 1, args = new byte[] { 1, 2, 3, 4 } };
+            }
+
+            return new TxMsg
+            {
+                type = TxTypes.Call_Multi,
+                gasFrom = Bytes32.Empty,
+                payload = new SmallString("PGLTEST"),
+                msg = new TxMsgCall_Multi { calls = calls }
+            };
+        }
+
+        // Every byte of the payload has to enter the bill at unitsPerByte times feeMultiplier
+        // kcal-base. Under gas model v2 the whole transaction is billed, so two transfers that
+        // differ only in the length of their payload have to differ by exactly that amount.
+        // This runs the estimator's own measurement. It does not repeat the arithmetic here.
         [Test]
         public void CarbonEstimate_BillsEveryEnvelopeByte()
         {
             var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
 
-            var shortEstimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
-            var longEstimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4-plus-16-bytes"), NativeFeeKind.TransferFungible);
+            var shortEstimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
+            var longEstimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4-plus-16-bytes"));
 
             var deltaBytes = (ulong)(Encoding.UTF8.GetByteCount("PGL2.0.4-plus-16-bytes") - Encoding.UTF8.GetByteCount("PGL2.0.4"));
             var expectedDelta = deltaBytes * UnitsPerByte * FeeMultiplier;
@@ -175,18 +208,53 @@ namespace Phantasma.Tests
         // what will be settled. The wallet must not write "up to" in front of the transfer it
         // shows most often.
         [Test]
-        public void CarbonEstimate_EscrowCeilingCoversOneFreshRow()
+        public void CarbonEstimate_GasTokenTransferEscrowsNothingAndIsExact()
         {
             var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
-            var estimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            var estimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4", GasTokenId));
 
-            Assert.AreEqual(DataEscrowPerRow, Prop<ulong>(estimate, "MaxData"));
-            Assert.IsFalse(Prop<bool>(estimate, "IsExact"), "without Tier-2 the numbers must be marked non-exact");
+            Assert.AreEqual(0UL, Prop<ulong>(estimate, "MaxData"), "a gas-token row is free, so nothing is escrowed");
+            Assert.IsTrue(Prop<bool>(estimate, "IsExact"), "nothing the plan assumed can move this bill");
         }
 
-        // The send path substitutes the wallet identifier when the caller passes no payload, so a
-        // null-payload estimate must price those bytes - a mismatch here reproduces the class of
-        // bug where the quote is short by exactly the payload size.
+        // The balance row of any other token is paid for. The wallet does not look the recipient
+        // up, so a transfer of such a token has to put down the deposit for one row. The number is
+        // an upper bound. Stating that the recipient already holds the token removes both.
+        [Test]
+        public void CarbonEstimate_CustomTokenTransferCoversOneFreshRow()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+
+            var assumed = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4", CustomTokenId));
+            Assert.AreEqual(DataEscrowPerRow, Prop<ulong>(assumed, "MaxData"), "the recipient's balance row may be fresh");
+            Assert.IsFalse(Prop<bool>(assumed, "IsExact"), "a plan that assumed a chain-state fact is a bound");
+
+            var stated = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4", CustomTokenId),
+                new FeePlanOptions { RecipientHoldsToken = true });
+            Assert.AreEqual(0UL, Prop<ulong>(stated, "MaxData"), "a recipient that holds the token creates no row");
+            Assert.IsTrue(Prop<bool>(stated, "IsExact"));
+        }
+
+        // Call_Multi is the shape the wallet's multi burn is sent in. Nothing in such a message says
+        // how many signatures it will carry, and each one costs 96 bytes, so the planner refuses to
+        // price it until it is told the number. The estimator states the wallet's single signature.
+        // Without that the burn screen would show an exception instead of a price.
+        [Test]
+        public void CarbonEstimate_CallMultiIsPlannedForTheWalletsOwnWitness()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+
+            var one = EstimateCarbon(estimator, MakeCallMulti(1));
+            var three = EstimateCarbon(estimator, MakeCallMulti(3));
+
+            Assert.GreaterOrEqual(Prop<ulong>(one, "MaxGas"), MinimumGasBill);
+            Assert.Greater(Prop<ulong>(three, "ExpectedGasBill"), Prop<ulong>(one, "ExpectedGasBill"),
+                "every call in the batch is priced, so three of them must cost more than one");
+        }
+
+        // The send path puts the wallet identifier in the payload when the caller passes none. An
+        // estimate made with no payload therefore has to price those bytes. A difference here is
+        // the kind of defect where the quote is short by exactly the size of the payload.
         [Test]
         public void ScriptEstimate_NullPayloadPricesTheWalletIdentifier()
         {
@@ -256,7 +324,8 @@ namespace Phantasma.Tests
             Assert.AreEqual(BigInteger.One, calls[0].price);
             Assert.AreEqual(new BigInteger(long.MaxValue), calls[0].limit, "the probe must use the widest encodable limit");
             Assert.AreEqual(BigInteger.One, calls[1].price);
-            Assert.AreEqual(Prop<BigInteger>(estimate, "ScriptGasLimit"), calls[1].limit, "the final build must receive the estimated ceiling");
+            Assert.AreEqual(Prop<BigInteger>(estimate, "ScriptGasLimit"), calls[1].limit,
+                "the reported offer must be the ceiling the returned script declares");
             Assert.LessOrEqual(script.Length, 16 + new BigInteger(long.MaxValue).ToByteArray().Length,
                 "the final script must never be larger than the probe the estimate was taken on");
         }
@@ -280,8 +349,8 @@ namespace Phantasma.Tests
 
             var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", tier2);
             var tier1Only = EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2),
-                MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
-            var refined = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+                MakeTransfer("PGL2.0.4"));
+            var refined = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
 
             Assert.IsTrue(Prop<bool>(refined, "IsExact"));
             Assert.AreEqual(44_600_000UL, Prop<ulong>(refined, "ExpectedGasBill"), "the displayed bill must be the dry-run's exact bill");
@@ -303,7 +372,7 @@ namespace Phantasma.Tests
             }));
 
             var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", tier2);
-            var estimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            var estimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
 
             StringAssert.Contains("balance too low", Prop<string>(estimate, "AbortReason"));
             Assert.IsFalse(Prop<bool>(estimate, "IsExact"));
@@ -327,12 +396,12 @@ namespace Phantasma.Tests
             });
 
             var estimator = MakeEstimator(provider, "PGLTEST", tier2);
-            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
-            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
+            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
             Assert.AreEqual(1, tier2Calls, "the second quote must not re-probe a muted estimate service");
 
             now = now.AddMinutes(6); // past the 5-minute mute
-            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"), NativeFeeKind.TransferFungible);
+            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
             Assert.AreEqual(2, tier2Calls, "the probe must resume after the mute elapses");
         }
 
@@ -416,41 +485,20 @@ namespace Phantasma.Tests
         // ways a transaction can carry signatures: a plain one with a single signature, and the
         // Call_Multi the multi burn is sent in.
         [Test]
-        public void DummySignedEnvelope_MatchesTheWitnessMath()
+        public void DummySignedEnvelope_MatchesTheSizeThePlannerPriced()
         {
-            var transfer = MakeTransfer("PGL2.0.4");
-            transfer.expiry = 1; // fixed-width, value irrelevant
-            var transferSigned = new SignedTxMsg
+            foreach (var message in new[] { MakeTransfer("PGL2.0.4"), MakeCallMulti(2) })
             {
-                msg = transfer,
-                witnesses = new[] { new Witness { address = transfer.gasFrom, signature = new Bytes64(new byte[64]) } }
-            };
-            Assert.AreEqual(
-                CarbonBlob.Serialize(transfer).Length + (int)NativeFeeEstimator.NativeSignatureBytes,
-                CarbonBlob.Serialize(transferSigned).Length,
-                "native types must append exactly one bare signature");
+                var tx = message;
+                tx.expiry = 1; // fixed-width, value irrelevant
+                var signed = new SignedTxMsg { msg = tx, witnesses = DummyWitnesses(tx) };
 
-            var script = new TxMsg
-            {
-                type = TxTypes.Phantasma,
-                gasFrom = Bytes32.Empty,
-                payload = SmallString.Empty,
-                msg = new TxMsgPhantasma
-                {
-                    nexus = new SmallString("testnet"),
-                    chain = new SmallString("main"),
-                    script = new byte[] { 1, 2, 3 }
-                }
-            };
-            var scriptSigned = new SignedTxMsg
-            {
-                msg = script,
-                witnesses = new[] { new Witness { address = script.gasFrom, signature = new Bytes64(new byte[64]) } }
-            };
-            Assert.AreEqual(
-                CarbonBlob.Serialize(script).Length + 4 + (int)NativeFeeEstimator.WitnessArrayEntryBytes,
-                CarbonBlob.Serialize(scriptSigned).Length,
-                "script types must append a length-prefixed witness array");
+                Assert.AreEqual(
+                    SignedTxMsg.EnvelopeBytes(tx, signed.witnesses.Length),
+                    CarbonBlob.Serialize(signed).Length,
+                    $"the dry-run envelope of a {tx.type} must be the size the plan was priced for");
+            }
         }
+
     }
 }

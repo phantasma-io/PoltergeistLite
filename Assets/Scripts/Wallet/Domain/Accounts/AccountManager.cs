@@ -52,6 +52,15 @@ namespace Poltergeist
         public string CurrentPasswordHash;
         public string CurrentWif => Accounts[_selectedAccountIndex].GetWif(CurrentPasswordHash);
 
+        /// <summary>The keys that sign the wallet's own transactions. There is one, and it belongs
+        /// to the selected account.</summary>
+        /// <remarks>
+        /// A fee plan is made for the signatures the transaction will carry, and each signature is
+        /// billed. The plan and the signing therefore have to use the same keys. This property is
+        /// those keys.
+        /// </remarks>
+        public IKeyPair[] SigningKeys => new IKeyPair[] { PhantasmaKeys.FromWIF(CurrentWif) };
+
         public bool HasSelection => Accounts != null && _selectedAccountIndex >= 0 && _selectedAccountIndex < Accounts.Count();
 
         private Dictionary<PlatformKind, AccountState> _states = new Dictionary<PlatformKind, AccountState>();

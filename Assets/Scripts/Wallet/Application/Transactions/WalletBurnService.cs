@@ -10,7 +10,6 @@ using PhantasmaPhoenix.Protocol;
 using PhantasmaPhoenix.Protocol.Carbon;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain.Modules;
-using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 using PhantasmaPhoenix.VM;
 using PhantasmaPhoenix.Unity.Core.Logging;
 
@@ -21,16 +20,20 @@ namespace Poltergeist.Wallet
     /// </summary>
     public sealed class WalletBurnService
     {
-        // Storage rows a burn can newly create, which the chain escrows against TxMsg.maxData.
-        // The SDK's per-kind default for burns is 0, because it treats a burn as row-freeing,
-        // so these are supplied explicitly at every scriptless burn site. An offer above the
-        // need costs nothing, because the chain takes only the rows that are really created.
-        // An offer below it aborts the transaction, and the envelope fee is still charged.
-        private const long BurnFungibleFreshRows = 2;
+        // The number of new storage blocks a burn writes. The chain measures storage in blocks of
+        // 1024 bytes, which it calls quanta, and a row this small takes one block.
+        // A burn writes two rows. One counts how much of the token has been burnt. The other is
+        // the balance row of the sink, which is the address the chain moves burnt tokens to. Each
+        // row is new the first time someone burns this token on this chain.
+        // Only a burn sent as a VM script needs this number. The chain prices a script with a flat
+        // budget, and that budget cannot see that the script burns anything. A burn sent without a
+        // script states nothing, because the planner reads the burn out of the message itself.
+        private const uint BurnFungibleScriptStorageQuanta = 2;
 
-        // Same two rows, plus one per instance for a fresh balance row when the instance carries an
-        // infused token the owner does not already hold.
-        private static long NftBurnFreshRows(int instanceCount) => BurnFungibleFreshRows + instanceCount;
+        // Returns the two rows above, plus one row for each NFT. Burning an NFT gives the owner
+        // back everything it holds. A returned token the owner does not hold yet needs a new
+        // balance row.
+        private static uint NftBurnScriptStorageQuanta(int instanceCount) => BurnFungibleScriptStorageQuanta + (uint)instanceCount;
 
         private readonly Func<AccountManager> _accountProvider;
         private readonly WalletNftTransactionBuilder _nftBuilder;
@@ -144,7 +147,7 @@ namespace Poltergeist.Wallet
                     sb.SpendGas(target);
                     return sb.EndScript();
                 },
-                parameters: WalletFeeEstimator.ForScriptOperations(1, BurnFungibleFreshRows));
+                parameters: WalletFeeEstimator.ForScriptOperations(1, BurnFungibleScriptStorageQuanta));
 
             var plan = WalletTransactionDraft.ForSingleScript($"Burn {WalletAmountFormatter.Format(burnAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {symbol} tokens", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, burnAmount);
@@ -169,12 +172,11 @@ namespace Poltergeist.Wallet
                     }
                 };
 
-                // A burn is not row-free, so the SDK's per-kind default of zero fresh rows would
-                // offer maxData = 0 and the chain would abort the transaction the moment it has to
-                // escrow one. A burn can create up to two fresh rows - the token's burn counter
-                // and the sink balance row - either of which is new the first time a given token
-                // is burnt on this chain.
-                var fee = await accountManager.FeeEstimator.EstimateCarbonAsync(tx, NativeFeeKind.BurnFungible, new NativeFeeParams { FreshRows = BurnFungibleFreshRows });
+                // The wallet states nothing about the chain here. The planner reads the token id
+                // out of the message. It counts both rows a burn can write as new, which is the
+                // reading that costs more. That covers the first burn of a token. A later burn
+                // costs less, and the chain returns the difference.
+                var fee = await accountManager.FeeEstimator.EstimateCarbonAsync(tx);
                 tx.maxGas = fee.MaxGas;
                 tx.maxData = fee.MaxData;
 
@@ -251,7 +253,7 @@ namespace Poltergeist.Wallet
                         null,
                         target.GetPublicKey(),
                         (gasPrice, gasLimit) => _nftBuilder.BuildBurnScript(symbol, chunk, target, gasPrice, gasLimit),
-                        parameters: WalletFeeEstimator.ForScriptOperations(chunk.Count, NftBurnFreshRows(chunk.Count)));
+                        parameters: WalletFeeEstimator.ForScriptOperations(chunk.Count, NftBurnScriptStorageQuanta(chunk.Count)));
                     scripts.Add(script);
                     fees.Add(chunkFee);
                 }
@@ -326,7 +328,10 @@ namespace Poltergeist.Wallet
                         }
                     };
 
-                    var fee = await accountManager.FeeEstimator.EstimateCarbonAsync(tx, NativeFeeKind.BurnNonFungible, new NativeFeeParams { FreshRows = NftBurnFreshRows(1) });
+                    // The node prices this burn. Burning an NFT gives the owner back everything
+                    // it holds, and the chain charges for each returned asset. The message does
+                    // not say what the NFT holds, so that has to be read from the chain.
+                    var fee = await accountManager.FeeEstimator.EstimateNftBurnAsync(tx, accountManager.SigningKeys);
                     tx.maxGas = fee.MaxGas;
                     tx.maxData = fee.MaxData;
 
@@ -401,10 +406,10 @@ namespace Poltergeist.Wallet
                     }
                 };
 
-                // Priced as N non-fungible burns even though it travels as Call_Multi: the chain
-                // charges the same per-instance work units either way, and the estimator derives the
-                // witness form from the transaction type.
-                var multiFee = await accountManager.FeeEstimator.EstimateCarbonAsync(multiTx, NativeFeeKind.BurnNonFungible, new NativeFeeParams { Count = (uint)ids.Count, FreshRows = NftBurnFreshRows(ids.Count) });
+                // The node prices this batch as well. The planner splits it and prices every burn
+                // call with the chain's own formula for a burn, so the batch is not budgeted as a
+                // script. Each NFT in the batch is read for what it holds.
+                var multiFee = await accountManager.FeeEstimator.EstimateNftBurnAsync(multiTx, accountManager.SigningKeys);
                 multiTx.maxGas = multiFee.MaxGas;
                 multiTx.maxData = multiFee.MaxData;
 

@@ -6,7 +6,6 @@ using PhantasmaPhoenix.Cryptography;
 using PhantasmaPhoenix.Protocol;
 using PhantasmaPhoenix.Protocol.Carbon;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
-using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 using PhantasmaPhoenix.VM;
 using PhantasmaPhoenix.Unity.Core.Logging;
 using Poltergeist;
@@ -104,7 +103,7 @@ namespace Poltergeist.Wallet
                         }
                     };
 
-                    var estimate = await accountManager.FeeEstimator.EstimateCarbonAsync(tx, NativeFeeKind.TransferFungible);
+                    var estimate = await accountManager.FeeEstimator.EstimateCarbonAsync(tx);
                     tx.maxGas = estimate.MaxGas;
                     tx.maxData = estimate.MaxData;
 

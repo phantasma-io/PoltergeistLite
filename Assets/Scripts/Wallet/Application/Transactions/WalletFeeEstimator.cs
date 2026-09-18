@@ -41,15 +41,14 @@ namespace Poltergeist.Wallet
     /// </remarks>
     public sealed class WalletFeeEstimator
     {
-        // The wallet signs every transaction it builds with exactly one key: the sending account is
-        // always its own gas payer, so no _GasPayer variant with a second witness is ever produced.
-        private const uint WitnessCount = 1;
+        // The wallet signs every transaction it builds with exactly one key. The account that
+        // sends always pays the gas itself, so the wallet never builds a transaction that needs a
+        // second signature from a separate gas payer.
+        private const int WitnessCount = 1;
 
-        // The witness array is written with a 4-byte count prefix ahead of its entries.
-        private const uint WitnessArrayLengthPrefixBytes = 4;
-
-        // The node keeps at most this many payload bytes when converting a script transaction, so
-        // anything beyond never reaches the block and must not be billed.
+        // The largest payload a script transaction can carry. The node cuts the payload to this
+        // size when it converts the transaction, so anything beyond it never reaches the block and
+        // must not be billed.
         private const int MaxPayloadBytesOnWire = 255;
 
         // The gas values used to measure a script in BuildScriptWithGasAsync. The limit is the
@@ -94,6 +93,13 @@ namespace Poltergeist.Wallet
         /// Estimates a native Carbon transaction. The ceilings go straight into
         /// <c>TxMsg.maxGas</c> and <c>TxMsg.maxData</c>.
         /// </summary>
+        /// <remarks>
+        /// The planner reads the operation, the token id, the instance count and the form of the
+        /// recipient out of the message. No caller states them.
+        /// A transaction that burns NFTs is the one shape this method cannot price. Such a burn
+        /// gives the owner back everything the NFT holds, and the message does not say what that
+        /// is. Use <see cref="EstimateNftBurnAsync"/> for it.
+        /// </remarks>
         /// <param name="tx">
         /// The transaction as built so far, with its real payload set. Its gas and expiry fields may
         /// still be zero. Those fields take the same number of bytes whatever their value, so
@@ -104,22 +110,93 @@ namespace Poltergeist.Wallet
         /// unstated. An unstated fact is priced at the value that costs more, so the offer still
         /// covers the bill. The estimate then reports itself as an upper bound.
         /// </param>
-        public async Task<WalletFeeEstimate> EstimateCarbonAsync(TxMsg tx, NativeFeeKind kind, NativeFeeParams parameters = null)
+        public async Task<WalletFeeEstimate> EstimateCarbonAsync(TxMsg tx, FeePlanOptions options = null)
         {
             var snapshot = await RequireGasConfigAsync();
-            var inputs = parameters ?? new NativeFeeParams();
-            inputs.EnvelopeBytes = EnvelopeBytesFor(tx.type, CarbonBlob.Serialize(tx).Length);
+            var plan = FeePlanner.Plan(tx, snapshot.Config, PlanOptionsFor(tx, options));
+            return await RefineWithTier2Async(WalletFeeEstimate.FromPlan(plan), ProbeFor(tx, plan, snapshot), snapshot);
+        }
 
-            var tier1 = NativeFeeEstimator.EstimateNativeFee(kind, snapshot.Config, inputs);
-            var estimate = WalletFeeEstimate.FromTier1(tier1.MaxGas, tier1.MaxData, tier1.ExpectedGasBill);
+        /// <summary>
+        /// Estimates a Carbon transaction that burns NFTs, one instance or a batch of them.
+        /// </summary>
+        /// <remarks>
+        /// Burning an NFT gives the owner back everything it holds. The chain charges one transfer
+        /// and one lookup for each returned asset.
+        /// The message does not say what an NFT holds, and there is no safe value to assume, so the
+        /// plan comes from the node. <c>PlanCarbonTransaction</c> reads what every burned NFT holds
+        /// and prices it. Nothing is signed.
+        /// </remarks>
+        /// <param name="tx">The burn as built so far, with its gas fields still at zero.</param>
+        /// <param name="keys">
+        /// The keys the send path will sign this message with. A Call_Multi message chooses its own
+        /// signatures, and each signature is billed. A plan made for a different set of keys would
+        /// therefore price a different transaction.
+        /// </param>
+        public async Task<WalletFeeEstimate> EstimateNftBurnAsync(TxMsg tx, IKeyPair[] keys)
+        {
+            if (keys == null || keys.Length == 0)
+            {
+                throw new ArgumentException("The burn has to be planned for the keys that will sign it.", nameof(keys));
+            }
 
-            // The dry-run copy carries the Tier-1 ceilings and a valid expiry; the caller's
-            // instance is left untouched so the send path stamps its own values.
-            var probe = tx;
-            probe.maxGas = tier1.MaxGas;
-            probe.maxData = tier1.MaxData;
+            var snapshot = await RequireGasConfigAsync();
+            var plan = await PlanThroughNodeAsync(tx, keys);
+            return await RefineWithTier2Async(WalletFeeEstimate.FromPlan(plan), ProbeFor(tx, plan, snapshot), snapshot);
+        }
+
+        /// <summary>
+        /// Returns the planning options this message needs. The caller's own object is not changed.
+        /// </summary>
+        /// <remarks>
+        /// Four message types choose their own signatures: Call, Call_Multi, Trade and Phantasma.
+        /// The planner refuses to price one of them until it is told how many signatures it will
+        /// carry. Every other type fixes its signatures in the message. A count passed for one of
+        /// those could only contradict the message, so the planner rejects it.
+        /// The wallet signs its own transactions with one key. The rule therefore lives here once,
+        /// and no call site has to know it.
+        /// </remarks>
+        private static FeePlanOptions PlanOptionsFor(in TxMsg tx, FeePlanOptions options)
+        {
+            var planned = options?.Clone() ?? new FeePlanOptions();
+            if (!planned.WitnessCount.HasValue && SignedTxMsg.RequiredWitnesses(tx) == null)
+            {
+                planned.WitnessCount = WitnessCount;
+            }
+
+            return planned;
+        }
+
+        // Returns the copy of the transaction that the dry-run is run on. It carries the planned
+        // ceilings and an expiry that has not passed. The caller's own transaction is not changed,
+        // so the send path can stamp its own values on it later.
+        private static TxMsg ProbeFor(in TxMsg tx, FeePlan plan, WalletGasConfigSnapshot snapshot)
+        {
+            var probe = plan.Apply(tx);
             probe.expiry = EstimateExpiryMs(snapshot);
-            return await RefineWithTier2Async(estimate, probe, snapshot);
+            return probe;
+        }
+
+        // Asks the node to price the message. The node reads the gas config and what every burned
+        // NFT holds. Nothing is signed.
+        private Task<FeePlan> PlanThroughNodeAsync(TxMsg tx, IKeyPair[] keys)
+        {
+            var api = _apiProvider();
+            if (api == null)
+            {
+                throw new InvalidOperationException("Phantasma API is not available yet.");
+            }
+
+            return AsyncPhantasma.FromApi<FeePlan>(
+                (onSuccess, onError) => api.PlanCarbonTransaction(
+                    keys,
+                    tx,
+                    null,
+                    onSuccess,
+                    onError,
+                    timeout: NetworkRetryPolicy.BlockingRequestTimeoutSeconds,
+                    retries: NetworkRetryPolicy.Retries),
+                CancellationToken.None);
         }
 
         /// <summary>
@@ -175,18 +252,18 @@ namespace Poltergeist.Wallet
             var payloadBytes = ResolvePayload(payload);
 
             var converted = BuildConvertedScriptTx(nexus, chain, script, gasFromPublicKey);
-            // Serialized with an empty payload, then corrected by the payload's own byte count.
-            // The payload can be arbitrary dapp bytes, and SmallString models the field as a UTF-8
-            // string: round-tripping non-UTF-8 bytes through it would silently change their length
-            // and misprice the transaction. Serializing an empty SmallString already emits the
-            // field's length byte, so only the payload bytes themselves are missing.
-            var messageLength = CarbonBlob.Serialize(converted).Length + Math.Min(payloadBytes.Length, MaxPayloadBytesOnWire);
-
+            // The size is measured with an empty payload, then corrected by the payload's own byte
+            // count.
+            // A dapp can put any bytes in the payload, and SmallString holds that field as UTF-8
+            // text. Bytes that are not valid UTF-8 would quietly change length on the way through
+            // it, and the transaction would then be mispriced. An empty SmallString already writes
+            // the length byte of the field, so only the payload bytes themselves are missing.
             var inputs = parameters ?? new NativeFeeParams();
-            inputs.EnvelopeBytes = EnvelopeBytesFor(TxTypes.Phantasma, messageLength);
+            inputs.EnvelopeBytes = (uint)(SignedTxMsg.EnvelopeBytes(converted, WitnessCount)
+                + Math.Min(payloadBytes.Length, MaxPayloadBytesOnWire));
 
             var tier1 = NativeFeeEstimator.EstimateNativeFee(kind, snapshot.Config, inputs);
-            var estimate = WalletFeeEstimate.FromTier1(tier1.MaxGas, tier1.MaxData, tier1.ExpectedGasBill);
+            var estimate = WalletFeeEstimate.FromScriptBudget(tier1.MaxGas, tier1.MaxData, tier1.ExpectedGasBill);
 
             if (gasFromPublicKey == null)
             {
@@ -250,8 +327,8 @@ namespace Poltergeist.Wallet
             // Its ceiling stays the one it was built with, because that is the ceiling the script
             // declares to the chain. Only the expected numbers come from this second pass.
             var script = buildScript(sized.ScriptGasPrice, sized.ScriptGasLimit);
-            var estimate = await EstimateScriptAsync(nexus, chain, script, payload, gasFromPublicKey, kind, parameters);
-            return (script, estimate);
+            var refined = await EstimateScriptAsync(nexus, chain, script, payload, gasFromPublicKey, kind, parameters);
+            return (script, sized.WithRefinedNumbers(refined));
         }
 
         /// <summary>
@@ -306,7 +383,7 @@ namespace Poltergeist.Wallet
 
             try
             {
-                var exact = result.ToFeeEstimate();
+                var exact = result.ToFeeQuote();
                 return tier1.WithExact(exact.ExpectedGasBill,
                     ParseU64OrZero(result.DataEscrowAtoms),
                     ParseU64OrZero(result.DataRefundAtoms));
@@ -464,19 +541,13 @@ namespace Poltergeist.Wallet
         {
             var snapshot = await RequireGasConfigAsync();
 
-            WalletFeeEstimate quote;
-            if (TryMapNativeKind(tx, out var kind, out var parameters))
+            // The ceilings shown are the dapp's own, because those are the ones the chain will
+            // enforce. They are also the ones checked against the balance. The plan only sharpens
+            // the expected bill.
+            var quote = WalletFeeEstimate.FromDeclaredCeilings(tx.maxGas, tx.maxData);
+            if (TryPlanOffline(tx, snapshot, out var plan))
             {
-                parameters.EnvelopeBytes = EnvelopeBytesFor(tx.type, CarbonBlob.Serialize(tx).Length);
-                var tier1 = NativeFeeEstimator.EstimateNativeFee(kind, snapshot.Config, parameters);
-                // The bill prediction is Tier-1's, but the ceilings reported (and pre-checked
-                // against balances) are the dapp's own - those are what the chain will enforce.
-                quote = WalletFeeEstimate.FromDeclaredCeilings(tx.maxGas, tx.maxData)
-                    .WithExpectedBill(tier1.ExpectedGasBill);
-            }
-            else
-            {
-                quote = WalletFeeEstimate.FromDeclaredCeilings(tx.maxGas, tx.maxData);
+                quote = quote.WithExpectedBill(plan.ExpectedGasBill);
             }
 
             // Runs the dry-run on the transaction exactly as the dapp built it, with its own
@@ -489,7 +560,35 @@ namespace Poltergeist.Wallet
         /// planner refuses the message. The transaction's own declared ceilings are then the only
         /// numbers the wallet has.
         /// </summary>
-        /// <param name="gasFromPublicKey">Public key of the account that will sign (enables the Tier-2 dry-run).</param>
+        /// <remarks>
+        /// The planner refuses two kinds of message. The first is an NFT burn. Pricing it means
+        /// reading what every burned NFT holds, and the wallet does not spend those network calls
+        /// on a transaction it did not build itself. The second is a transaction type the planner
+        /// has no model for.
+        /// Neither one is an error. The dapp declared its ceilings, the prompt shows them with
+        /// "up to" in front, and the Tier-2 dry-run sharpens them where the node serves one.
+        /// </remarks>
+        private static bool TryPlanOffline(in TxMsg tx, WalletGasConfigSnapshot snapshot, out FeePlan plan)
+        {
+            try
+            {
+                plan = FeePlanner.Plan(tx, snapshot.Config, PlanOptionsFor(tx, null));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"A dapp transaction could not be priced offline, showing its declared ceilings: {ex.Message}");
+                plan = null;
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Quotes a VM script a dapp sent. The ceiling is read from the script's own AllowGas call,
+        /// and the node refuses outright a script that has no such call. Returns null when the
+        /// script cannot be read, because there is then no honest number to show.
+        /// </summary>
+        /// <param name="gasFromPublicKey">The public key of the account that will sign. It turns on the Tier-2 dry-run.</param>
         public async Task<WalletFeeEstimate> EstimateDappScriptAsync(string nexus, string chain, byte[] script, byte[] payload, byte[] gasFromPublicKey)
         {
             if (script == null)
@@ -520,59 +619,8 @@ namespace Poltergeist.Wallet
         }
 
         /// <summary>
-        /// Maps a typed native Carbon message to its fee kind and per-operation inputs. False for
-        /// the shapes whose cost depends on foreign code (Call, Call_Multi, Trade, scripts).
-        /// </summary>
-        private static bool TryMapNativeKind(in TxMsg tx, out NativeFeeKind kind, out NativeFeeParams parameters)
-        {
-            switch (tx.type)
-            {
-                case TxTypes.TransferFungible:
-                case TxTypes.TransferFungible_GasPayer:
-                    kind = NativeFeeKind.TransferFungible;
-                    parameters = new NativeFeeParams();
-                    return true;
-                case TxTypes.TransferNonFungible_Single:
-                case TxTypes.TransferNonFungible_Single_GasPayer:
-                    kind = NativeFeeKind.TransferNonFungible;
-                    parameters = new NativeFeeParams();
-                    return true;
-                case TxTypes.TransferNonFungible_Multi:
-                    kind = NativeFeeKind.TransferNonFungible;
-                    parameters = new NativeFeeParams { Count = (uint)Math.Max(1, ((TxMsgTransferNonFungible_Multi)tx.msg).instanceIds?.Length ?? 1) };
-                    return true;
-                case TxTypes.TransferNonFungible_Multi_GasPayer:
-                    kind = NativeFeeKind.TransferNonFungible;
-                    parameters = new NativeFeeParams { Count = (uint)Math.Max(1, ((TxMsgTransferNonFungible_Multi_GasPayer)tx.msg).instanceIds?.Length ?? 1) };
-                    return true;
-                case TxTypes.MintFungible:
-                    kind = NativeFeeKind.MintFungible;
-                    parameters = new NativeFeeParams();
-                    return true;
-                case TxTypes.MintNonFungible:
-                    kind = NativeFeeKind.MintNonFungible;
-                    parameters = new NativeFeeParams();
-                    return true;
-                case TxTypes.BurnFungible:
-                case TxTypes.BurnFungible_GasPayer:
-                    kind = NativeFeeKind.BurnFungible;
-                    parameters = new NativeFeeParams();
-                    return true;
-                case TxTypes.BurnNonFungible:
-                case TxTypes.BurnNonFungible_GasPayer:
-                    kind = NativeFeeKind.BurnNonFungible;
-                    parameters = new NativeFeeParams();
-                    return true;
-                default:
-                    kind = default;
-                    parameters = null;
-                    return false;
-            }
-        }
-
-        /// <summary>
-        /// Reads the gas ceiling a script declares through its AllowGas call: the node derives
-        /// maxGas = price * limit from exactly that call while converting the transaction.
+        /// Reads the gas ceiling a script declares in its AllowGas call. While the node converts
+        /// the transaction, it takes maxGas from that same call, as price times limit.
         /// </summary>
         private static bool TryReadScriptGasCeiling(byte[] script, out ulong maxGas)
         {
@@ -630,38 +678,14 @@ namespace Poltergeist.Wallet
         /// no storage ceiling of its own. The rows it writes are still billed. The SDK budgets 4
         /// blocks when nobody states a number.
         /// </remarks>
-        public static NativeFeeParams ForScriptOperations(int operationCount, long freshRows)
+        public static NativeFeeParams ForScriptOperations(int operationCount, uint storageQuanta)
         {
             var extraOperations = Math.Max(0, operationCount - 1);
             return new NativeFeeParams
             {
-                FreshRows = freshRows,
+                ScriptStorageQuanta = storageQuanta,
                 ScriptUnitsAllowance = 5000UL + 3000UL * (ulong)extraOperations
             };
-        }
-
-        /// <summary>
-        /// Size of the signed envelope carried in the block, from the serialized message length.
-        /// </summary>
-        /// <remarks>
-        /// Native transaction types append bare signatures, while Call/Call_Multi/Trade/Phantasma
-        /// carry a length-prefixed witness array of address+signature pairs. This follows the
-        /// transaction type rather than the fee kind because the two legitimately differ: burning
-        /// several NFTs is priced with BurnNonFungible work units but travels as Call_Multi, and
-        /// taking the witness form from the fee kind would undercount the envelope by 36 bytes.
-        /// </remarks>
-        private static uint EnvelopeBytesFor(TxTypes type, int serializedMessageLength)
-        {
-            switch (type)
-            {
-                case TxTypes.Call:
-                case TxTypes.Call_Multi:
-                case TxTypes.Trade:
-                case TxTypes.Phantasma:
-                    return (uint)serializedMessageLength + WitnessArrayLengthPrefixBytes + NativeFeeEstimator.WitnessArrayEntryBytes * WitnessCount;
-                default:
-                    return (uint)serializedMessageLength + NativeFeeEstimator.NativeSignatureBytes * WitnessCount;
-            }
         }
 
         private Task<WalletGasConfigSnapshot> RequireGasConfigAsync()

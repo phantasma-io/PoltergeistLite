@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 
 namespace Poltergeist.Wallet
 {
@@ -59,6 +60,13 @@ namespace Poltergeist.Wallet
         /// upper bound and the real cost can come out below them. The screen writes "up to" in
         /// front of a bound.
         /// </summary>
+        /// <remarks>
+        /// Two things can set it. The first is the SDK planner. It prices the message a second
+        /// time, and reads every fact the caller left unstated at its cheaper value. If both
+        /// prices agree, the assumptions decided nothing and the plan says what will be settled.
+        /// The second is the node's Tier-2 dry-run of this very envelope against the chain as it
+        /// is now. That answer is exact to the atom.
+        /// </remarks>
         public bool IsExact { get; }
 
         /// <summary>
@@ -82,8 +90,30 @@ namespace Poltergeist.Wallet
             AbortReason = abortReason;
         }
 
-        /// <summary>Estimate from the Tier-1 calculator alone.</summary>
-        public static WalletFeeEstimate FromTier1(ulong maxGas, ulong maxData, ulong expectedGasBill)
+        /// <summary>Returns the estimate an SDK fee plan gives, before any Tier-2 refinement.</summary>
+        /// <remarks>
+        /// The storage deposit shown is the ceiling. Tier-1 cannot know how many rows the
+        /// transaction will really create, so it can only give an upper bound.
+        /// <see cref="IsExact"/> carries the plan's own answer, so a bound is shown as a bound.
+        /// </remarks>
+        public static WalletFeeEstimate FromPlan(FeePlan plan)
+        {
+            if (plan == null)
+            {
+                throw new ArgumentNullException(nameof(plan));
+            }
+
+            return new WalletFeeEstimate(plan.MaxGas, plan.MaxData, plan.ExpectedGasBill, plan.MaxData, 0,
+                isExact: plan.Exact, abortReason: null);
+        }
+
+        /// <summary>Returns the estimate of a VM script.</summary>
+        /// <remarks>
+        /// No formula says what a script will cost, so the chain can only budget it. These numbers
+        /// are an upper bound and never a prediction. Only the node's Tier-2 dry-run can sharpen
+        /// them.
+        /// </remarks>
+        public static WalletFeeEstimate FromScriptBudget(ulong maxGas, ulong maxData, ulong expectedGasBill)
         {
             return new WalletFeeEstimate(maxGas, maxData, expectedGasBill, maxData, 0, isExact: false, abortReason: null);
         }
@@ -104,7 +134,32 @@ namespace Poltergeist.Wallet
             return new WalletFeeEstimate(MaxGas, MaxData, gasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false, abortReason: AbortReason);
         }
 
-        /// <summary>Tier-1 numbers annotated with a Tier-2 abort verdict.</summary>
+        /// <summary>
+        /// Returns these ceilings with the expected numbers of <paramref name="refined"/>, its
+        /// exactness and its abort verdict.
+        /// </summary>
+        /// <remarks>
+        /// A script transaction declares its own gas ceiling, inside its AllowGas call. The ceiling
+        /// therefore has to be known before the script is built, and it cannot change afterwards.
+        /// The script is estimated a second time, on its final bytes. Those bytes are a few fewer
+        /// than the bytes of the sizing probe. So the second estimate arrives at a slightly lower
+        /// ceiling than the one the script already declares.
+        /// The chain enforces what the script declares. Keeping the ceiling here, and taking the
+        /// bill from the second pass, makes the offer the wallet checks against the balance equal
+        /// to the offer the chain will require.
+        /// </remarks>
+        public WalletFeeEstimate WithRefinedNumbers(WalletFeeEstimate refined)
+        {
+            if (refined == null)
+            {
+                throw new ArgumentNullException(nameof(refined));
+            }
+
+            return new WalletFeeEstimate(MaxGas, MaxData, refined.ExpectedGasBill,
+                refined.ExpectedEscrowAtoms, refined.ExpectedRefundAtoms, refined.IsExact, refined.AbortReason);
+        }
+
+        /// <summary>Returns the same numbers, marked with a Tier-2 abort verdict.</summary>
         public WalletFeeEstimate WithAbort(string reason)
         {
             return new WalletFeeEstimate(MaxGas, MaxData, ExpectedGasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false,

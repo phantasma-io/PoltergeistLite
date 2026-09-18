@@ -99,7 +99,7 @@ namespace Poltergeist.Wallet
                         null,
                         source.GetPublicKey(),
                         (gasPrice, gasLimit) => _nftBuilder.BuildTransferScript(symbol, source, destination, chunk, gasPrice, gasLimit),
-                        parameters: WalletFeeEstimator.ForScriptOperations(chunk.Count, chunk.Count + 1));
+                        parameters: WalletFeeEstimator.ForScriptOperations(chunk.Count, (uint)(chunk.Count + 1)));
 
                     scripts.Add(script);
                     fees.Add(fee);

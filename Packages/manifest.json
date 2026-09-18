@@ -1,7 +1,7 @@
 {
   "dependencies": {
     "com.coplaydev.unity-mcp": "https://github.com/CoplayDev/unity-mcp.git?path=/MCPForUnity#main",
-    "com.phantasmaphoenix.core": "https://github.com/phantasma-io/phantasma-sdk-unity.git?path=PhantasmaPhoenix.Unity.Core#074cc9f18ccc7640f8090ca6d2c7e7a49aa2302e",
+    "com.phantasmaphoenix.core": "https://github.com/phantasma-io/phantasma-sdk-unity.git?path=PhantasmaPhoenix.Unity.Core#e1d8ede2f020de57e91c6e59051427dbb34d161d",
     "com.unity.ide.visualstudio": "2.0.27",
     "com.unity.inputsystem": "1.20.0",
     "com.unity.sdk.linux-x86_64": "1.1.0",

@@ -1024,7 +1024,25 @@ namespace Poltergeist
 
                         var wif = account.GetWif(accountManager.CurrentPasswordHash);
                         var keys = PhantasmaKeys.FromWIF(wif);
-                        callback(TxMsgSigner.Sign(txMsg, keys), "");
+
+                        byte[] signed;
+                        try
+                        {
+                            signed = TxMsgSigner.Sign(txMsg, keys);
+                        }
+                        catch (Exception signError)
+                        {
+                            // The signer refuses a message the chain would refuse too. A message
+                            // that offers no gas is one case. A message whose signatures these
+                            // keys cannot produce is the other. The transaction belongs to the
+                            // dapp, so the dapp gets the reason, and the user sees no error
+                            // blaming the wallet.
+                            Log.WriteWarning($"Refused to sign a dapp transaction: {signError.Message}");
+                            callback(null, signError.Message);
+                            return;
+                        }
+
+                        callback(signed, "");
                     }
                     catch (Exception e)
                     {
