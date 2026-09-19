@@ -585,5 +585,43 @@ namespace Phantasma.Tests
             Assert.IsNull(DescribeAbortWarning(estimate));
         }
 
+        // The payload field of a transaction holds 255 bytes. A node running the current rules
+        // rejects a longer one, and an older node cuts it, which mines something the user never
+        // signed. Pricing a cut payload hid both cases. The wallet refuses instead.
+        [Test]
+        public void ScriptEstimate_RefusesAPayloadTheTransactionCannotCarry()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+            var script = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+            var tooLong = new byte[256];
+
+            var ownDraft = Assert.Throws<ArgumentException>(() => EstimateScript(estimator, script, tooLong, null));
+            StringAssert.Contains("256", ownDraft.Message, "the message has to name the size that was offered");
+            StringAssert.Contains("255", ownDraft.Message, "the message has to name the limit");
+
+            var dappQuote = Assert.Throws<ArgumentException>(() =>
+            {
+                var method = EstimatorType.GetMethod("EstimateDappScriptAsync");
+                AwaitEstimate(method.Invoke(estimator, new object[] { "testnet", "main", script, tooLong, null }));
+            });
+            StringAssert.Contains("255", dappQuote.Message, "a dapp transaction is refused the same way");
+        }
+
+        // The limit is 255 bytes and every one of them is billed. A payload of exactly 255 bytes
+        // is priced, and it costs one byte more than a payload of 254.
+        [Test]
+        public void ScriptEstimate_PricesEveryByteOfTheLargestPayload()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+            var script = new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 };
+
+            var largest = EstimateScript(estimator, script, new byte[255], null);
+            var oneByteShorter = EstimateScript(estimator, script, new byte[254], null);
+
+            Assert.AreEqual(UnitsPerByte * FeeMultiplier,
+                Prop<ulong>(largest, "ExpectedGasBill") - Prop<ulong>(oneByteShorter, "ExpectedGasBill"),
+                "the last byte the field holds must be billed like every other one");
+        }
+
     }
 }

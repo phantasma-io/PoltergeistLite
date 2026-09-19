@@ -46,10 +46,11 @@ namespace Poltergeist.Wallet
         // second signature from a separate gas payer.
         private const int WitnessCount = 1;
 
-        // The largest payload a script transaction can carry. The node cuts the payload to this
-        // size when it converts the transaction, so anything beyond it never reaches the block and
-        // must not be billed.
-        private const int MaxPayloadBytesOnWire = 255;
+        // The largest payload a transaction can carry. A node running the current rules rejects a
+        // script transaction whose payload is longer. An older node cuts it to this size instead,
+        // and then mines something the sender never signed. The wallet refuses such a payload, so
+        // it behaves the same way against both nodes.
+        private const int MaxPayloadBytes = 255;
 
         // The gas values used to measure a script in BuildScriptWithGasAsync. The limit is the
         // largest number the chain accepts, because it rejects a price times limit above INT64_MAX.
@@ -87,6 +88,23 @@ namespace Poltergeist.Wallet
             _apiProvider = apiProvider;
             _walletIdentifier = walletIdentifier ?? throw new ArgumentNullException(nameof(walletIdentifier));
             _estimateTransactionOverride = estimateTransactionOverride;
+        }
+
+        /// <summary>
+        /// Returns the reason a payload cannot be sent, or null when it fits the transaction.
+        /// </summary>
+        /// <remarks>
+        /// The payload is part of what the sender signs. A transaction that carries more than the
+        /// field holds is refused before anything is priced or signed.
+        /// </remarks>
+        public static string DescribeOversizedPayload(byte[] payload)
+        {
+            if (payload == null || payload.Length <= MaxPayloadBytes)
+            {
+                return null;
+            }
+
+            return $"The payload of this transaction is {payload.Length} bytes. A transaction carries at most {MaxPayloadBytes}.";
         }
 
         /// <summary>
@@ -250,6 +268,7 @@ namespace Poltergeist.Wallet
 
             var snapshot = await RequireGasConfigAsync();
             var payloadBytes = ResolvePayload(payload);
+            RequirePayloadFits(payloadBytes);
 
             var converted = BuildConvertedScriptTx(nexus, chain, script, gasFromPublicKey);
             // The size is measured with an empty payload, then corrected by the payload's own byte
@@ -259,8 +278,7 @@ namespace Poltergeist.Wallet
             // it, and the transaction would then be mispriced. An empty SmallString already writes
             // the length byte of the field, so only the payload bytes themselves are missing.
             var inputs = parameters ?? new NativeFeeParams();
-            inputs.EnvelopeBytes = (uint)(SignedTxMsg.EnvelopeBytes(converted, WitnessCount)
-                + Math.Min(payloadBytes.Length, MaxPayloadBytesOnWire));
+            inputs.EnvelopeBytes = (uint)(SignedTxMsg.EnvelopeBytes(converted, WitnessCount) + payloadBytes.Length);
 
             var tier1 = NativeFeeEstimator.EstimateNativeFee(kind, snapshot.Config, inputs);
             var estimate = WalletFeeEstimate.FromScriptBudget(tier1.MaxGas, tier1.MaxData, tier1.ExpectedGasBill);
@@ -506,6 +524,7 @@ namespace Poltergeist.Wallet
         // on purpose, by counting the raw bytes. For the wallet's own identifier, which is plain
         // ASCII, the conversion is exact. For an unusual dapp payload it can be off by a few bytes,
         // and only on a number shown to the user, never on a ceiling.
+        // The payload was checked against the field size before this point, so nothing is cut here.
         private static SmallString PayloadForWire(byte[] payloadBytes)
         {
             if (payloadBytes.Length == 0)
@@ -513,8 +532,19 @@ namespace Poltergeist.Wallet
                 return SmallString.Empty;
             }
 
-            var length = Math.Min(payloadBytes.Length, MaxPayloadBytesOnWire);
-            return SmallString.FromBytes(payloadBytes, 0, length);
+            return SmallString.FromBytes(payloadBytes, 0, payloadBytes.Length);
+        }
+
+        // Refuses a payload the transaction cannot carry. A script that cannot be read is refused
+        // the same way, because both are the caller handing over something unusable. The name of
+        // the argument is left out, because the draft builders show this message to the user.
+        private static void RequirePayloadFits(byte[] payloadBytes)
+        {
+            var tooLong = DescribeOversizedPayload(payloadBytes);
+            if (tooLong != null)
+            {
+                throw new ArgumentException(tooLong);
+            }
         }
 
         private static long EstimateExpiryMs(WalletGasConfigSnapshot snapshot)
@@ -599,6 +629,9 @@ namespace Poltergeist.Wallet
                 throw new ArgumentNullException(nameof(script));
             }
 
+            var payloadBytes = ResolvePayload(payload);
+            RequirePayloadFits(payloadBytes);
+
             var snapshot = await RequireGasConfigAsync();
             if (!TryReadScriptGasCeiling(script, out var declaredMaxGas))
             {
@@ -617,7 +650,7 @@ namespace Poltergeist.Wallet
             probe.maxGas = declaredMaxGas;
             probe.maxData = ulong.MaxValue;
             probe.expiry = EstimateExpiryMs(snapshot);
-            probe.payload = PayloadForWire(ResolvePayload(payload));
+            probe.payload = PayloadForWire(payloadBytes);
             return await RefineWithTier2Async(quote, probe, snapshot);
         }
 

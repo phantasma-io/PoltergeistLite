@@ -497,6 +497,15 @@ namespace Poltergeist
                 return;
             }
 
+            // A payload the transaction cannot carry is refused here, before the user is asked
+            // anything. The wallet cannot shorten it, because the sender signs the payload.
+            var oversizedPayload = WalletFeeEstimator.DescribeOversizedPayload(payload);
+            if (oversizedPayload != null)
+            {
+                callback(Hash.Null, oversizedPayload);
+                return;
+            }
+
             var nexus = accountManager.Settings.nexusName;
             var account = accountManager.CurrentAccount;
 
