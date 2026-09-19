@@ -1,8 +1,11 @@
 using NUnit.Framework;
+using PhantasmaPhoenix.Cryptography;
+using PhantasmaPhoenix.Protocol;
 using PhantasmaPhoenix.Protocol.Carbon;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 using PhantasmaPhoenix.RPC.Models;
+using PhantasmaPhoenix.VM;
 using System;
 using System.Linq;
 using System.Numerics;
@@ -153,7 +156,7 @@ namespace Phantasma.Tests
         private static string DescribeShortfall(object estimate, BigInteger availableFuel, BigInteger availableDeposit)
         {
             Func<string, uint> tokenDecimals = symbol =>
-                symbol == PhantasmaPhoenix.Protocol.DomainSettings.FuelTokenSymbol ? KcalDecimals : SoulDecimals;
+                symbol == DomainSettings.FuelTokenSymbol ? KcalDecimals : SoulDecimals;
             return (string)RequirementType.GetMethod("DescribeShortfall")
                 .Invoke(null, new object[] { estimate, availableFuel, availableDeposit, tokenDecimals, DisplayPrecision });
         }
@@ -556,7 +559,7 @@ namespace Phantasma.Tests
             var warning = DescribeAbortWarning(quote);
             StringAssert.Contains("balance too low", warning, "the user has to see the reason the node gave");
             StringAssert.Contains("0.5", warning, "an aborted transaction pays the whole offer, so the offer is the price shown");
-            StringAssert.Contains(PhantasmaPhoenix.Protocol.DomainSettings.FuelTokenSymbol, warning);
+            StringAssert.Contains(DomainSettings.FuelTokenSymbol, warning);
             StringAssert.DoesNotContain("0.0001", warning, "the expected bill is not what an aborted transaction costs");
             StringAssert.Contains("storage deposit", warning, "a transaction that escrows something gets its deposit back");
         }
@@ -570,7 +573,7 @@ namespace Phantasma.Tests
 
             var shortfall = DescribeShortfall(quote, availableFuel: 4_999_999_999, availableDeposit: 200_000);
 
-            StringAssert.Contains(PhantasmaPhoenix.Protocol.DomainSettings.FuelTokenSymbol, shortfall);
+            StringAssert.Contains(DomainSettings.FuelTokenSymbol, shortfall);
             StringAssert.DoesNotContain("balance too low", shortfall,
                 "the dry-run verdict must not take the place of the message about the missing fuel");
         }
@@ -621,6 +624,57 @@ namespace Phantasma.Tests
             Assert.AreEqual(UnitsPerByte * FeeMultiplier,
                 Prop<ulong>(largest, "ExpectedGasBill") - Prop<ulong>(oneByteShorter, "ExpectedGasBill"),
                 "the last byte the field holds must be billed like every other one");
+        }
+
+
+        // The node builds a script transaction from the script and reads the gas ceiling out of its
+        // AllowGas call. The dry-run envelope therefore has to declare that same ceiling. It used
+        // to declare the ceiling measured on the final script, which is a few bytes shorter than
+        // the sizing probe and so prices lower. The node answered "gas mismatch" to every script
+        // transaction the wallet built, and the wallet read that as a transaction that fails
+        // on-chain.
+        [Test]
+        public void ScriptEstimate_DryRunDeclaresTheCeilingTheScriptDeclares()
+        {
+            string captured = null;
+            var tier2 = new Func<string, Task<EstimateTransactionResult>>(txData =>
+            {
+                captured = txData;
+                return Task.FromResult(new EstimateTransactionResult
+                {
+                    WouldAbort = false,
+                    GasBillKcalBase = "12345678",
+                    DataRows = "0",
+                    DataEscrowAtoms = "0",
+                    DataRefundAtoms = "0"
+                });
+            });
+
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", tier2);
+            var payer = PhantasmaKeys.Generate();
+
+            var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
+            Func<BigInteger, BigInteger, byte[]> buildScript = (price, limit) =>
+            {
+                var sb = new ScriptBuilder();
+                sb.AllowGas(payer.Address, Address.Null, price, limit);
+                sb.TransferTokens("KCAL", payer.Address, Address.Null, 1000);
+                sb.SpendGas(payer.Address);
+                return sb.EndScript();
+            };
+
+            var task = (Task)method.Invoke(estimator, new object[]
+            {
+                "testnet", "main", null, payer.Address.GetPublicKey(), buildScript, NativeFeeKind.Script, null
+            });
+            task.GetAwaiter().GetResult();
+            var result = task.GetType().GetProperty("Result").GetValue(task);
+            var estimate = result.GetType().GetField("Item2").GetValue(result);
+
+            Assert.IsNotNull(captured, "the dry-run has to be attempted for this test to mean anything");
+            var envelope = CarbonBlob.New<SignedTxMsg>(Base16.Decode(captured));
+            Assert.AreEqual(Prop<ulong>(estimate, "MaxGas"), envelope.msg.maxGas,
+                "the envelope sent to the dry-run must offer what the script itself declares");
         }
 
     }

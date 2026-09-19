@@ -292,11 +292,28 @@ namespace Poltergeist.Wallet
             // same value the node's converter uses for a script transaction, which is no limit at
             // all. A script sets no storage ceiling of its own.
             var probe = converted;
-            probe.maxGas = tier1.MaxGas;
+            probe.maxGas = DeclaredCeilingOf(script, tier1.MaxGas);
             probe.maxData = ulong.MaxValue;
             probe.expiry = EstimateExpiryMs(snapshot);
             probe.payload = PayloadForWire(payloadBytes);
             return await RefineWithTier2Async(estimate, probe, snapshot);
+        }
+
+        /// <summary>
+        /// Returns the gas ceiling the script itself declares, or <paramref name="measured"/> when
+        /// the script cannot be read.
+        /// </summary>
+        /// <remarks>
+        /// The node builds the transaction from the script and takes the ceiling out of its
+        /// AllowGas call. A dry-run envelope that states a different number is refused with a gas
+        /// mismatch, and the wallet would read that refusal as a transaction that fails on-chain.
+        /// The two numbers differ on every script the wallet sends. The script is built with the
+        /// ceiling of the sizing pass, and the final script is a few bytes shorter, so the ceiling
+        /// measured on it comes out lower.
+        /// </remarks>
+        private static ulong DeclaredCeilingOf(byte[] script, ulong measured)
+        {
+            return TryReadScriptGasCeiling(script, out var declared) ? declared : measured;
         }
 
         /// <summary>
