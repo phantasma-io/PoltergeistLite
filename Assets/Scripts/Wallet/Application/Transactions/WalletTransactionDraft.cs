@@ -43,9 +43,8 @@ namespace Poltergeist.Wallet
 
         /// <summary>True when a dapp built this transaction and the wallet only signs and sends it.</summary>
         /// <remarks>
-        /// Such a transaction was already shown to the user by the prompt that allowed the dapp,
-        /// and the wallet cannot change what it does. The send path therefore asks the user
-        /// nothing more about it.
+        /// The wallet cannot change what such a transaction does. It can only show it and ask, and
+        /// it asks the same questions it asks about its own drafts.
         /// </remarks>
         public bool IsDappSupplied { get; }
 

@@ -72,9 +72,9 @@ namespace Poltergeist.Wallet
         /// <summary>
         /// Set when the Tier-2 dry-run says the transaction would not go through as submitted.
         /// Null otherwise.
-        /// It is returned instead of thrown, because the right answer differs by caller. The
-        /// wallet's own drafts stop and show it. A dapp transaction only gets a warning, because a
-        /// dapp may be relying on state that changes before the transaction is included.
+        /// It is returned instead of thrown, because it is a warning and not a refusal. The dry run
+        /// is made against the chain as it is now, and the chain moves on before the transaction is
+        /// included. The user is shown the reason and the price of going on, and decides.
         /// </summary>
         public string AbortReason { get; }
 

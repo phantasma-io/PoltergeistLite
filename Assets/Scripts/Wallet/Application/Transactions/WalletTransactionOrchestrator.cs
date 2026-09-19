@@ -146,22 +146,33 @@ namespace Poltergeist.Wallet
         /// The verdict comes from the node running the transaction against the chain as it is now.
         /// It is a warning and not a refusal. The chain moves on between the dry run and the block,
         /// so a verdict can be wrong, and a wrong one used to leave the user unable to send at all.
-        /// Going on has a price: a transaction that aborts is billed its whole offer. The user is
-        /// told that price and decides.
-        /// A transaction a dapp built is not asked about. The user already allowed that dapp, the
-        /// wallet cannot change what the transaction does, and the reason is in the text of the
-        /// confirmation.
+        /// Going on has a price: the chain bills the work it did before it stopped, and at most
+        /// the whole offer. The user is told that price and decides.
         /// </remarks>
         private async Task<bool> ConfirmAbortRiskAsync(AccountManager accountManager, WalletTransactionDraft draft)
         {
-            var fee = draft.Fee;
-            if (fee?.AbortReason == null || draft.IsDappSupplied || accountManager.CurrentPlatform != PlatformKind.Phantasma)
+            if (!NeedsSendAnywayConfirmation(draft, accountManager.CurrentPlatform))
             {
                 return true;
             }
 
             var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            return await _ui.ConfirmSendAnywayAsync(DescribeAbortWarning(fee, feeDecimals));
+            return await _ui.ConfirmSendAnywayAsync(DescribeAbortWarning(draft.Fee, feeDecimals));
+        }
+
+        /// <summary>
+        /// Returns true when the user has to answer for this draft before it is sent, because the
+        /// node's dry run said it would fail.
+        /// </summary>
+        /// <remarks>
+        /// A transaction a dapp built is asked about like any other. The prompt that allowed the
+        /// dapp runs before the transaction is priced, so the user agreed to nothing about the
+        /// verdict there. The send panel accepts the Enter key, so without this question a stray
+        /// keystroke would pay the whole offer of a transaction the chain is expected to reject.
+        /// </remarks>
+        public static bool NeedsSendAnywayConfirmation(WalletTransactionDraft draft, PlatformKind platform)
+        {
+            return platform == PlatformKind.Phantasma && draft?.Fee?.AbortReason != null;
         }
 
         /// <summary>

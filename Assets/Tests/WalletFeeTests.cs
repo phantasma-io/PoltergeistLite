@@ -677,5 +677,37 @@ namespace Phantasma.Tests
                 "the envelope sent to the dry-run must offer what the script itself declares");
         }
 
+
+        // A transaction a dapp built is asked about like any other one. The prompt that allows the
+        // dapp runs before the transaction is priced, so nothing there was an answer about the
+        // verdict, and the send panel that follows accepts the Enter key as Send. An exemption for
+        // a dapp draft therefore let a stray keystroke pay the whole offer of a transaction the
+        // chain is expected to reject.
+        [Test]
+        public void AbortVerdict_ADappTransactionIsAskedAboutToo()
+        {
+            var quote = AbortedDappQuote("Constraint failed: balance too low", 5_000_000_000, 200_000, 1_000_000);
+            var draftType = FindType("Poltergeist.Wallet.WalletTransactionDraft");
+            var forCarbon = draftType.GetMethod("ForCarbon");
+            var draft = forCarbon.Invoke(null, new object[] { "burn", new TxMsg(), "main", quote, null, true });
+
+            var needsQuestion = OrchestratorType.GetMethod("NeedsSendAnywayConfirmation");
+            var phantasma = Enum.Parse(FindType("Poltergeist.PlatformKind"), "Phantasma");
+
+            Assert.IsTrue((bool)needsQuestion.Invoke(null, new[] { draft, phantasma }),
+                "a dapp draft with a verdict has to be asked about, like the wallet's own");
+
+            var quiet = forCarbon.Invoke(null, new object[] { "burn", new TxMsg(), "main", QuoteWithoutAVerdict(), null, true });
+            Assert.IsFalse((bool)needsQuestion.Invoke(null, new[] { quiet, phantasma }),
+                "a draft the dry run did not reject must not raise a question");
+        }
+
+        /// <summary>Returns a dapp quote the dry-run accepted.</summary>
+        private static object QuoteWithoutAVerdict()
+        {
+            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            return estimateType.GetMethod("FromDeclaredCeilings").Invoke(null, new object[] { 5_000_000_000UL, 200_000UL });
+        }
+
     }
 }
