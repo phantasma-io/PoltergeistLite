@@ -1073,6 +1073,28 @@ namespace Poltergeist
         /// (and the SDK's Transaction.Mine is currently disabled); proof-of-work on a prebuilt
         /// tx is the BUILDER's responsibility.
         /// </summary>
+        /// <summary>
+        /// Returns the reason a prebuilt transaction can be neither signed nor sent, or null when
+        /// there is none. It reads the transaction alone and nothing about the wallet's state.
+        /// </summary>
+        /// <remarks>
+        /// The wallet only works on its OWN nexus. A transaction built for another one is refused
+        /// outright, and never re-wrapped onto this nexus.
+        /// A payload the transaction cannot carry is refused as well, and before the user is asked
+        /// anything. The wallet cannot shorten it, because the sender signs the payload. This path
+        /// also signs without sending, and a signature over a payload no node will accept is worth
+        /// no more than a transaction that is refused.
+        /// </remarks>
+        internal static string DescribeUnusablePrebuiltTransaction(PhantasmaPhoenix.Protocol.Transaction tx, string walletNexus)
+        {
+            if (!string.Equals(tx.NexusName, walletNexus, StringComparison.Ordinal))
+            {
+                return $"nexus mismatch: transaction nexus '{tx.NexusName}' does not match wallet nexus '{walletNexus}'";
+            }
+
+            return WalletFeeEstimator.DescribeOversizedPayload(tx.Payload);
+        }
+
         private void SignPrebuiltScriptTransaction(byte[] serializedTx, SignatureKind kind, bool broadcast, Action<byte[], Hash, string> callback)
         {
             var accountManager = AccountManager.Instance;
@@ -1091,14 +1113,13 @@ namespace Poltergeist
             }
 
             var nexus = accountManager.Settings.nexusName;
-            // Fail fast on a nexus mismatch: the wallet only signs/broadcasts on its OWN nexus, so a
-            // prebuilt transaction targeting a different nexus must be rejected outright, never
-            // silently re-wrapped onto this wallet's nexus.
-            if (!string.Equals(tx.NexusName, nexus, StringComparison.Ordinal))
+            var unusable = DescribeUnusablePrebuiltTransaction(tx, nexus);
+            if (unusable != null)
             {
-                callback(null, Hash.Null, $"nexus mismatch: transaction nexus '{tx.NexusName}' does not match wallet nexus '{nexus}'");
+                callback(null, Hash.Null, unusable);
                 return;
             }
+
             var account = accountManager.CurrentAccount;
 
             RunOnUi(() =>
@@ -1138,7 +1159,7 @@ namespace Poltergeist
 
                             var fee = await QuoteDappScriptAsync(accountManager, tx.ChainName, tx.Script, tx.Payload);
                             var draft = WalletTransactionDraft.ForSingleScript(description, tx.Script, tx.ChainName,
-                                fee, ProofOfWork.None, tx.Payload);
+                                fee, ProofOfWork.None, tx.Payload, dappSupplied: true);
                             var (routedHash, _, routedError) = await sendUi.SendTransactionDraftAsync(draft);
                             WindowActivator.Instance.Restore();
                             if (routedHash == Hash.Null && string.IsNullOrEmpty(routedError))

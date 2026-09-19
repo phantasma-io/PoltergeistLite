@@ -709,5 +709,33 @@ namespace Phantasma.Tests
             return estimateType.GetMethod("FromDeclaredCeilings").Invoke(null, new object[] { 5_000_000_000UL, 200_000UL });
         }
 
+        // The Link path that carries a prebuilt transaction signs it, and sometimes sends it. Both
+        // are refused when the payload does not fit the field, before the user is asked anything.
+        // The quote path of that flow swallows a pricing failure and shows "Fee: unknown", so
+        // without this check the transaction went on to the node.
+        [Test]
+        public void PrebuiltTransaction_WithAnOversizedPayloadIsRefusedBeforeThePrompt()
+        {
+            var connectorType = FindType("Poltergeist.WalletConnector");
+            var describe = connectorType.GetMethod("DescribeUnusablePrebuiltTransaction",
+                BindingFlags.NonPublic | BindingFlags.Static);
+
+            var script = new byte[] { 1, 2, 3, 4 };
+            var expiry = DateTime.UtcNow.AddMinutes(20);
+
+            var tooLong = new Transaction("simnet", "main", script, expiry, new byte[256]);
+            var refusal = (string)describe.Invoke(null, new object[] { tooLong, "simnet" });
+            StringAssert.Contains("256", refusal, "the message has to name the size that was offered");
+            StringAssert.Contains("255", refusal, "the message has to name the limit");
+
+            var largest = new Transaction("simnet", "main", script, expiry, new byte[255]);
+            Assert.IsNull(describe.Invoke(null, new object[] { largest, "simnet" }),
+                "a payload of exactly 255 bytes fits and must not be refused");
+
+            var otherNexus = new Transaction("mainnet", "main", script, expiry, new byte[8]);
+            StringAssert.Contains("nexus mismatch", (string)describe.Invoke(null, new object[] { otherNexus, "simnet" }),
+                "the wallet only works on its own nexus");
+        }
+
     }
 }
