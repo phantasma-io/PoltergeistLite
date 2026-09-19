@@ -140,6 +140,44 @@ namespace Phantasma.Tests
             return AwaitEstimate(method.Invoke(estimator, new object[] { "testnet", "main", script, payload, gasFrom, kind, p }));
         }
 
+        private static Type RequirementType => FindType("Poltergeist.Wallet.WalletFeeRequirement");
+        private static Type OrchestratorType => FindType("Poltergeist.Wallet.WalletTransactionOrchestrator");
+
+        // KCAL has 10 decimals and SOUL has 8. The tests state them, so no token list has to be
+        // loaded.
+        private const uint KcalDecimals = 10;
+        private const uint SoulDecimals = 8;
+        private const int DisplayPrecision = 4;
+
+        /// <summary>Runs the wallet's balance rule against balances the test states.</summary>
+        private static string DescribeShortfall(object estimate, BigInteger availableFuel, BigInteger availableDeposit)
+        {
+            Func<string, uint> tokenDecimals = symbol =>
+                symbol == PhantasmaPhoenix.Protocol.DomainSettings.FuelTokenSymbol ? KcalDecimals : SoulDecimals;
+            return (string)RequirementType.GetMethod("DescribeShortfall")
+                .Invoke(null, new object[] { estimate, availableFuel, availableDeposit, tokenDecimals, DisplayPrecision });
+        }
+
+        /// <summary>Runs the text the confirmation shows for a transaction the dry-run rejected.</summary>
+        private static string DescribeAbortWarning(object estimate)
+        {
+            return (string)OrchestratorType.GetMethod("DescribeAbortWarning")
+                .Invoke(null, new object[] { estimate, KcalDecimals });
+        }
+
+        /// <summary>
+        /// Returns a quote of a dapp transaction whose dry-run rejected it. The offer and the
+        /// expected bill are deliberately far apart, so a text can be checked for which of the two
+        /// it shows.
+        /// </summary>
+        private static object AbortedDappQuote(string reason, ulong maxGas, ulong maxData, ulong expectedBill)
+        {
+            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var quote = estimateType.GetMethod("FromDeclaredCeilings").Invoke(null, new object[] { maxGas, maxData });
+            quote = estimateType.GetMethod("WithExpectedBill").Invoke(quote, new object[] { expectedBill });
+            return estimateType.GetMethod("WithAbort").Invoke(quote, new object[] { reason });
+        }
+
         // The chain's own tokens, as the recorded config names them. Gas is token 1 and data is
         // token 2. Their storage rows are free. That is why the token id decides whether a
         // transfer has to put down a storage deposit.
@@ -498,6 +536,53 @@ namespace Phantasma.Tests
                     CarbonBlob.Serialize(signed).Length,
                     $"the dry-run envelope of a {tx.type} must be the size the plan was priced for");
             }
+        }
+
+
+        // The node's dry-run runs the transaction against the chain as it is now, and that answer
+        // can be wrong by the time the transaction is included. A wrong "would abort" used to stop
+        // the send with no way past it, which left the user unable to move funds at all. The
+        // verdict is a warning now. The balance rule must not read it, and the text the user
+        // confirms must carry the reason and the price of going on.
+        [Test]
+        public void AbortVerdict_IsAWarningAndNotARefusal()
+        {
+            // 5,000,000,000 kcal-base is 0.5 KCAL at 10 decimals, and 1,000,000 is 0.0001 KCAL.
+            var quote = AbortedDappQuote("Constraint failed: balance too low", 5_000_000_000, 200_000, 1_000_000);
+
+            Assert.IsNull(DescribeShortfall(quote, availableFuel: 5_000_000_000, availableDeposit: 200_000),
+                "a transaction the balances cover must not be refused over a dry-run verdict");
+
+            var warning = DescribeAbortWarning(quote);
+            StringAssert.Contains("balance too low", warning, "the user has to see the reason the node gave");
+            StringAssert.Contains("0.5", warning, "an aborted transaction pays the whole offer, so the offer is the price shown");
+            StringAssert.Contains(PhantasmaPhoenix.Protocol.DomainSettings.FuelTokenSymbol, warning);
+            StringAssert.DoesNotContain("0.0001", warning, "the expected bill is not what an aborted transaction costs");
+            StringAssert.Contains("storage deposit", warning, "a transaction that escrows something gets its deposit back");
+        }
+
+        // The balance rule is the one hard refusal left. It has to run whatever the dry-run said,
+        // because an offer the wallet cannot cover is rejected by the node itself.
+        [Test]
+        public void AbortVerdict_DoesNotReplaceTheBalanceCheck()
+        {
+            var quote = AbortedDappQuote("Constraint failed: balance too low", 5_000_000_000, 200_000, 1_000_000);
+
+            var shortfall = DescribeShortfall(quote, availableFuel: 4_999_999_999, availableDeposit: 200_000);
+
+            StringAssert.Contains(PhantasmaPhoenix.Protocol.DomainSettings.FuelTokenSymbol, shortfall);
+            StringAssert.DoesNotContain("balance too low", shortfall,
+                "the dry-run verdict must not take the place of the message about the missing fuel");
+        }
+
+        // A transaction that is covered and was not rejected produces no warning at all.
+        [Test]
+        public void AbortWarning_IsAbsentWithoutAVerdict()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+            var estimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
+
+            Assert.IsNull(DescribeAbortWarning(estimate));
         }
 
     }

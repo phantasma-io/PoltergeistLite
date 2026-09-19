@@ -378,6 +378,9 @@ namespace Poltergeist.Wallet
 
             if (result.WouldAbort)
             {
+                // The verdict travels on with the estimate and is shown where the user confirms.
+                // It is written to the log here, once per quote.
+                Log.Write($"Tier-2 dry-run says this transaction would fail on-chain: {result.AbortReason}");
                 return tier1.WithAbort(result.AbortReason);
             }
 

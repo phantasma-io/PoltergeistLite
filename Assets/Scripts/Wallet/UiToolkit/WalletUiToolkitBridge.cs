@@ -191,6 +191,15 @@ namespace Poltergeist.UiToolkit
                 return transactionDialogs.ShowSendProgressAsync(description, txCount);
             }
 
+            // A transaction a dapp built never reaches this question, because the orchestrator
+            // does not ask about one. A draft the wallet itself built can still be sent through
+            // this UI, and it is asked here.
+            public async Task<bool> ConfirmSendAnywayAsync(string warning)
+            {
+                var result = await WalletUiModalHelper.ShowConfirmAsync(modalHost, "Warning", warning, "Send anyway", "Cancel", enterConfirms: false);
+                return result == PromptResult.Success;
+            }
+
             public void PushSendingState()
             {
                 setStatus("Sending transaction...");

@@ -44,7 +44,7 @@ namespace Poltergeist.Wallet
         }
 
         /// <summary>
-        /// Checks the fuel balance against a priced transaction. Returns null when it is covered,
+        /// Checks the balances against a priced transaction. Returns null when it is covered,
         /// and a user-facing message when it is not.
         /// </summary>
         /// <remarks>
@@ -56,6 +56,9 @@ namespace Poltergeist.Wallet
         /// This replaces the flat threshold of 0.1 KCAL, which was wrong in both directions. It
         /// blocked transfers that cost a tiny fraction of it. It also let through calls carrying a
         /// policy fee of the chain that is many times larger.
+        /// The verdict of the Tier-2 dry-run is not read here. A verdict is a warning and the user
+        /// decides on it, so it is handled where the transaction is confirmed. See
+        /// <see cref="WalletTransactionOrchestrator"/>.
         /// </remarks>
         public string DescribeMissingFuel(WalletFeeEstimate estimate)
         {
@@ -76,21 +79,33 @@ namespace Poltergeist.Wallet
                 return "Account state is unavailable.";
             }
 
-            // The Tier-2 dry-run already knows this transaction cannot go through against the
-            // chain as it is now. Sending it would pay the gas it used up to the failure, for
-            // nothing.
-            if (estimate.AbortReason != null)
-            {
-                return $"This transaction is expected to fail on-chain and was not sent.\nReason: {estimate.AbortReason}";
-            }
+            return DescribeShortfall(estimate,
+                state.GetAvailableAmount(DomainSettings.FuelTokenSymbol),
+                state.GetAvailableAmount(DomainSettings.StakingTokenSymbol),
+                symbol => Tokens.GetTokenDecimals(symbol, PlatformKind.Phantasma),
+                accountManager.Settings.balanceDisplayPrecision);
+        }
 
-            var precision = accountManager.Settings.balanceDisplayPrecision;
-
+        /// <summary>
+        /// Compares a priced transaction with the two balances that pay for it. Returns null when
+        /// both cover it, and the message for the user when one of them does not.
+        /// </summary>
+        /// <remarks>
+        /// The balances are passed in, because this rule is the same wherever they come from. It
+        /// holds whatever the Tier-2 dry-run said about the transaction.
+        /// </remarks>
+        /// <param name="availableFuel">Liquid fuel-token balance of the payer.</param>
+        /// <param name="availableDeposit">Liquid staking-token balance of the payer, which pays the storage deposit.</param>
+        /// <param name="tokenDecimals">Returns the number of decimals of a token symbol. It is
+        /// asked only for a token that the message names.</param>
+        /// <param name="precision">Number of decimal places the wallet shows.</param>
+        public static string DescribeShortfall(WalletFeeEstimate estimate, BigInteger availableFuel,
+            BigInteger availableDeposit, Func<string, uint> tokenDecimals, int precision)
+        {
             BigInteger requiredFuel = estimate.MaxGas;
-            var availableFuel = state.GetAvailableAmount(DomainSettings.FuelTokenSymbol);
             if (availableFuel < requiredFuel)
             {
-                var decimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, PlatformKind.Phantasma);
+                var decimals = tokenDecimals(DomainSettings.FuelTokenSymbol);
                 return $"Not enough {DomainSettings.FuelTokenSymbol} for this transaction.\n" +
                        $"It has to offer {WalletAmountFormatter.Format(requiredFuel, decimals, precision)} and the wallet holds {WalletAmountFormatter.Format(availableFuel, decimals, precision)}.";
             }
@@ -99,15 +114,11 @@ namespace Poltergeist.Wallet
             // creates rows that are paid for. Without that amount the transaction aborts while it
             // runs, and it still pays the gas.
             BigInteger requiredDeposit = estimate.ExpectedEscrowAtoms;
-            if (requiredDeposit > 0)
+            if (requiredDeposit > 0 && availableDeposit < requiredDeposit)
             {
-                var availableSoul = state.GetAvailableAmount(DomainSettings.StakingTokenSymbol);
-                if (availableSoul < requiredDeposit)
-                {
-                    var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, PlatformKind.Phantasma);
-                    return $"Not enough {DomainSettings.StakingTokenSymbol} for the refundable storage deposit of this transaction.\n" +
-                           $"It needs up to {WalletAmountFormatter.Format(requiredDeposit, soulDecimals, precision)} and the wallet holds {WalletAmountFormatter.Format(availableSoul, soulDecimals, precision)}.";
-                }
+                var soulDecimals = tokenDecimals(DomainSettings.StakingTokenSymbol);
+                return $"Not enough {DomainSettings.StakingTokenSymbol} for the refundable storage deposit of this transaction.\n" +
+                       $"It needs up to {WalletAmountFormatter.Format(requiredDeposit, soulDecimals, precision)} and the wallet holds {WalletAmountFormatter.Format(availableDeposit, soulDecimals, precision)}.";
             }
 
             return null;

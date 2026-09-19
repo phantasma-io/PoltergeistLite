@@ -86,7 +86,11 @@ namespace Poltergeist.UiToolkit
                 onAfterHide: onAfterHide);
         }
 
-        public static async Task<PromptResult> ShowConfirmAsync(WalletUiModalHost host, string title, string message, string confirmLabel = "Confirm", string cancelLabel = "Cancel", Action onBeforeShow = null, Action onAfterHide = null)
+        /// <param name="enterConfirms">
+        /// False keeps the Enter key from answering the question. A confirmation that costs money
+        /// when the answer is wrong sets it, so the user has to press the button.
+        /// </param>
+        public static async Task<PromptResult> ShowConfirmAsync(WalletUiModalHost host, string title, string message, string confirmLabel = "Confirm", string cancelLabel = "Cancel", Action onBeforeShow = null, Action onAfterHide = null, bool enterConfirms = true)
         {
             if (host == null)
             {
@@ -106,7 +110,8 @@ namespace Poltergeist.UiToolkit
                 secondaryLabel: string.IsNullOrWhiteSpace(cancelLabel) ? "Cancel" : cancelLabel,
                 showSecondary: true,
                 onBeforeShow: onBeforeShow,
-                onAfterHide: onAfterHide);
+                onAfterHide: onAfterHide,
+                enterConfirms: enterConfirms);
 
             return result;
         }

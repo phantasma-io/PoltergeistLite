@@ -14,7 +14,7 @@ namespace Poltergeist.Wallet
     /// </summary>
     public sealed class WalletTransactionDraft
     {
-        private WalletTransactionDraft(string description, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] script, IReadOnlyList<byte[]> scripts, TxMsg? carbonTx, byte[] payload, TransferRequest? transferRequest)
+        private WalletTransactionDraft(string description, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] script, IReadOnlyList<byte[]> scripts, TxMsg? carbonTx, byte[] payload, TransferRequest? transferRequest, bool dappSupplied = false)
         {
             Description = description ?? string.Empty;
             Chain = chain ?? string.Empty;
@@ -25,6 +25,7 @@ namespace Poltergeist.Wallet
             CarbonTx = carbonTx;
             Payload = payload;
             TransferRequest = transferRequest;
+            IsDappSupplied = dappSupplied;
         }
 
         public string Description { get; }
@@ -40,6 +41,14 @@ namespace Poltergeist.Wallet
         /// </remarks>
         public WalletFeeEstimate Fee { get; }
 
+        /// <summary>True when a dapp built this transaction and the wallet only signs and sends it.</summary>
+        /// <remarks>
+        /// Such a transaction was already shown to the user by the prompt that allowed the dapp,
+        /// and the wallet cannot change what it does. The send path therefore asks the user
+        /// nothing more about it.
+        /// </remarks>
+        public bool IsDappSupplied { get; }
+
         public ProofOfWork PoW { get; }
         public byte[] Script { get; }
         public IReadOnlyList<byte[]> Scripts { get; }
@@ -50,9 +59,9 @@ namespace Poltergeist.Wallet
         public bool IsCarbonTransaction => CarbonTx.HasValue;
         public bool HasScripts => Script != null || (Scripts != null && Scripts.Count > 0);
 
-        public static WalletTransactionDraft ForSingleScript(string description, byte[] script, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] payload = null, TransferRequest? transferRequest = null)
+        public static WalletTransactionDraft ForSingleScript(string description, byte[] script, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] payload = null, TransferRequest? transferRequest = null, bool dappSupplied = false)
         {
-            return new WalletTransactionDraft(description, chain, fee, pow, script, null, null, payload, transferRequest);
+            return new WalletTransactionDraft(description, chain, fee, pow, script, null, null, payload, transferRequest, dappSupplied);
         }
 
         public static WalletTransactionDraft ForScripts(string description, IReadOnlyList<byte[]> scripts, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] payload = null, TransferRequest? transferRequest = null)
@@ -60,9 +69,9 @@ namespace Poltergeist.Wallet
             return new WalletTransactionDraft(description, chain, fee, pow, null, scripts, null, payload, transferRequest);
         }
 
-        public static WalletTransactionDraft ForCarbon(string description, TxMsg tx, string chain, WalletFeeEstimate fee, byte[] payload = null)
+        public static WalletTransactionDraft ForCarbon(string description, TxMsg tx, string chain, WalletFeeEstimate fee, byte[] payload = null, bool dappSupplied = false)
         {
-            return new WalletTransactionDraft(description, chain, fee, ProofOfWork.None, null, null, tx, payload, null);
+            return new WalletTransactionDraft(description, chain, fee, ProofOfWork.None, null, null, tx, payload, null, dappSupplied);
         }
     }
 

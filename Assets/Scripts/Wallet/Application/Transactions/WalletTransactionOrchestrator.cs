@@ -18,6 +18,13 @@ namespace Poltergeist.Wallet
     {
         Task<PromptResult> RequestPasswordAsync(string description, PlatformKind platform);
         Task<PromptResult> ShowSendProgressAsync(string description, int txCount);
+
+        /// <summary>
+        /// Asks the user whether to send a transaction the chain is expected to reject. Returns
+        /// true when the user chooses to send it. The safe answer is the default one.
+        /// </summary>
+        Task<bool> ConfirmSendAnywayAsync(string warning);
+
         void PushSendingState();
         void PopSendingState();
         Task<(Hash hash, TransactionResult txResult, string error)> ShowConfirmationAsync(Hash hash, bool refreshBalanceAfterConfirmation);
@@ -80,6 +87,11 @@ namespace Poltergeist.Wallet
             var scripts = BuildScriptList(draft);
             var description = AppendEstimatedFeeIfNeeded(accountManager, draft);
 
+            if (!await ConfirmAbortRiskAsync(accountManager, draft))
+            {
+                return (Hash.Null, null, null); // cancelled
+            }
+
             var auth = await _ui.RequestPasswordAsync(description, accountManager.CurrentPlatform);
             if (auth != PromptResult.Success)
             {
@@ -124,6 +136,61 @@ namespace Poltergeist.Wallet
             {
                 _ui.PopSendingState();
             }
+        }
+
+        /// <summary>
+        /// Asks the user before sending a transaction whose dry-run said it would fail. Returns
+        /// true when there is nothing to ask about, or when the user chose to send it anyway.
+        /// </summary>
+        /// <remarks>
+        /// The verdict comes from the node running the transaction against the chain as it is now.
+        /// It is a warning and not a refusal. The chain moves on between the dry run and the block,
+        /// so a verdict can be wrong, and a wrong one used to leave the user unable to send at all.
+        /// Going on has a price: a transaction that aborts is billed its whole offer. The user is
+        /// told that price and decides.
+        /// A transaction a dapp built is not asked about. The user already allowed that dapp, the
+        /// wallet cannot change what the transaction does, and the reason is in the text of the
+        /// confirmation.
+        /// </remarks>
+        private async Task<bool> ConfirmAbortRiskAsync(AccountManager accountManager, WalletTransactionDraft draft)
+        {
+            var fee = draft.Fee;
+            if (fee?.AbortReason == null || draft.IsDappSupplied || accountManager.CurrentPlatform != PlatformKind.Phantasma)
+            {
+                return true;
+            }
+
+            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
+            return await _ui.ConfirmSendAnywayAsync(DescribeAbortWarning(fee, feeDecimals));
+        }
+
+        /// <summary>
+        /// Returns the warning for a transaction the node's dry run rejected: the reason the node
+        /// gave, and what sending it anyway costs. Returns null when the dry run raised nothing.
+        /// </summary>
+        /// <remarks>
+        /// The whole offer is billed for a transaction that aborts, so the cost of going on is
+        /// <see cref="WalletFeeEstimate.MaxGas"/> and not the expected bill. The storage deposit is
+        /// a different matter. It is only taken for rows that are really written, so an aborted
+        /// transaction gives it back.
+        /// </remarks>
+        public static string DescribeAbortWarning(WalletFeeEstimate fee, uint fuelDecimals)
+        {
+            if (fee?.AbortReason == null)
+            {
+                return null;
+            }
+
+            var warning = "This transaction is expected to fail on-chain.\n" +
+                          $"Reason: {fee.AbortReason}\n" +
+                          $"Sending it anyway pays the whole offer of {WalletAmountFormatter.Format(fee.MaxGasAmount, fuelDecimals)} {DomainSettings.FuelTokenSymbol}, and the transaction does nothing.";
+
+            if (fee.MaxData > 0)
+            {
+                warning += " The storage deposit is returned.";
+            }
+
+            return warning;
         }
 
         private static string BuildPreparingCaption(string description, int txCount)
@@ -185,6 +252,14 @@ namespace Poltergeist.Wallet
                 {
                     var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
                     description += $"\nStorage deposit returned: {WalletAmountFormatter.Format(fee.ExpectedRefundAtoms, soulDecimals)} {DomainSettings.StakingTokenSymbol}";
+                }
+
+                // The dry-run verdict travels with the fee, so every screen that shows a
+                // confirmation shows it, including the one a dapp transaction goes through.
+                var abortWarning = DescribeAbortWarning(fee, feeDecimals);
+                if (abortWarning != null)
+                {
+                    description += "\n\n" + abortWarning;
                 }
             }
 

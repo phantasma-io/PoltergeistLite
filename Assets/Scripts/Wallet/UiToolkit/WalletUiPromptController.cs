@@ -34,6 +34,7 @@ namespace Poltergeist.UiToolkit
         private bool hasInput;
         private bool isPassword;
         private bool multiline;
+        private bool enterConfirms = true;
         private PromptResult successResult = PromptResult.Success;
         private PromptResult cancelResult = PromptResult.Failure;
         private EventCallback<KeyUpEvent> keyHandler;
@@ -88,7 +89,7 @@ namespace Poltergeist.UiToolkit
             host.Add(panel);
         }
 
-        public Task<(PromptResult result, string input)> ShowAsync(string title, string caption, int minLength, int maxLength, bool allowEmpty = false, bool hasInput = true, bool isPassword = true, bool multiline = false, string primaryLabel = null, string secondaryLabel = null, bool showSecondary = true, string initialValue = "", PromptResult successResult = PromptResult.Success, PromptResult cancelResult = PromptResult.Failure)
+        public Task<(PromptResult result, string input)> ShowAsync(string title, string caption, int minLength, int maxLength, bool allowEmpty = false, bool hasInput = true, bool isPassword = true, bool multiline = false, string primaryLabel = null, string secondaryLabel = null, bool showSecondary = true, string initialValue = "", PromptResult successResult = PromptResult.Success, PromptResult cancelResult = PromptResult.Failure, bool enterConfirms = true)
         {
             CancelActivePrompt(cancelResult);
 
@@ -101,6 +102,7 @@ namespace Poltergeist.UiToolkit
             this.multiline = multiline;
             this.successResult = successResult;
             this.cancelResult = cancelResult;
+            this.enterConfirms = enterConfirms;
 
             validationLabel.text = string.Empty;
             validationLabel.style.display = DisplayStyle.None;
@@ -241,7 +243,13 @@ namespace Poltergeist.UiToolkit
 
                 if (evt.keyCode == KeyCode.Return || evt.keyCode == KeyCode.KeypadEnter)
                 {
-                    OnPrimaryClicked();
+                    // A prompt that warns about losing money does not accept the Enter key. The
+                    // user has to press the button, so a stray keystroke cannot answer for them.
+                    if (enterConfirms)
+                    {
+                        OnPrimaryClicked();
+                    }
+
                     evt.StopImmediatePropagation();
                 }
                 else if (evt.keyCode == KeyCode.Escape)

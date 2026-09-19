@@ -81,7 +81,8 @@ namespace Poltergeist.UiToolkit
             PromptResult successResult = PromptResult.Success,
             PromptResult cancelResult = PromptResult.Failure,
             Action onBeforeShow = null,
-            Action onAfterHide = null)
+            Action onAfterHide = null,
+            bool enterConfirms = true)
         {
             onBeforeShow?.Invoke();
             promptActive = true;
@@ -101,7 +102,8 @@ namespace Poltergeist.UiToolkit
                     showSecondary,
                     initialValue ?? string.Empty,
                     successResult,
-                    cancelResult);
+                    cancelResult,
+                    enterConfirms);
             }
             finally
             {

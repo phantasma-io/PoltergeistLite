@@ -19,6 +19,7 @@ namespace Poltergeist.UiToolkit
         private readonly Action<bool> setEnabled;
         private readonly Func<string, int, Task<PromptResult>> showSendProgressAsync;
         private readonly Func<Hash, bool, Task<(Hash hash, TransactionResult txResult, string error)>> showConfirmationAsync;
+        private readonly Func<string, Task<bool>> confirmSendAnywayAsync;
         private bool sending;
 
         internal WalletUiTransactionAdapter(
@@ -27,7 +28,8 @@ namespace Poltergeist.UiToolkit
             Action<string> setStatus,
             Action<bool> setEnabled,
             Func<string, int, Task<PromptResult>> showSendProgressAsync,
-            Func<Hash, bool, Task<(Hash hash, TransactionResult txResult, string error)>> showConfirmationAsync)
+            Func<Hash, bool, Task<(Hash hash, TransactionResult txResult, string error)>> showConfirmationAsync,
+            Func<string, Task<bool>> confirmSendAnywayAsync)
         {
             this.authService = authService ?? throw new ArgumentNullException(nameof(authService));
             this.authUi = authUi ?? throw new ArgumentNullException(nameof(authUi));
@@ -35,6 +37,7 @@ namespace Poltergeist.UiToolkit
             this.setEnabled = setEnabled ?? throw new ArgumentNullException(nameof(setEnabled));
             this.showSendProgressAsync = showSendProgressAsync ?? throw new ArgumentNullException(nameof(showSendProgressAsync));
             this.showConfirmationAsync = showConfirmationAsync ?? throw new ArgumentNullException(nameof(showConfirmationAsync));
+            this.confirmSendAnywayAsync = confirmSendAnywayAsync ?? throw new ArgumentNullException(nameof(confirmSendAnywayAsync));
         }
 
         public Task<PromptResult> RequestPasswordAsync(string description, PlatformKind platform)
@@ -45,6 +48,11 @@ namespace Poltergeist.UiToolkit
         public Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
         {
             return showSendProgressAsync(description, txCount);
+        }
+
+        public Task<bool> ConfirmSendAnywayAsync(string warning)
+        {
+            return confirmSendAnywayAsync(warning);
         }
 
         public void PushSendingState()

@@ -166,7 +166,7 @@ namespace Poltergeist.UiToolkit.Balances
             this.onExit = onExit ?? throw new ArgumentNullException(nameof(onExit));
 
             transactionDialogs = new WalletUiTransactionDialogs(this.modalHost, () => AccountManager.Instance, SetStatus);
-            transactionUi = new WalletUiTransactionAdapter(authService, authUi ?? throw new ArgumentNullException(nameof(authUi)), SetStatus, SetActionsEnabled, ShowSendProgressAsync, StartConfirmationAsync);
+            transactionUi = new WalletUiTransactionAdapter(authService, authUi ?? throw new ArgumentNullException(nameof(authUi)), SetStatus, SetActionsEnabled, ShowSendProgressAsync, StartConfirmationAsync, ConfirmSendAnywayAsync);
             transactionDialogs.RegisterBlockingPanels(null, null, null, null);
             transactionOrchestrator = new WalletTransactionOrchestrator(() => AccountManager.Instance, transactionUi);
 
@@ -2177,6 +2177,14 @@ namespace Poltergeist.UiToolkit.Balances
         private Task<(Hash hash, TransactionResult txResult, string error)> StartConfirmationAsync(Hash hash, bool refreshBalanceAfterConfirmation)
         {
             return transactionDialogs.StartConfirmationAsync(hash, refreshBalanceAfterConfirmation);
+        }
+
+        // The send path asks this before it sends a transaction the node expects to fail. The
+        // Enter key does not answer it, so a stray keystroke cannot send the transaction.
+        private async Task<bool> ConfirmSendAnywayAsync(string warning)
+        {
+            var result = await WalletUiModalHelper.ShowConfirmAsync(modalHost, "Warning", warning, "Send anyway", "Cancel", enterConfirms: false);
+            return result == PromptResult.Success;
         }
 
         private void TxResultMessage(Hash hash, TransactionResult txResult, string error, string successMessage, string failureMessage = null)

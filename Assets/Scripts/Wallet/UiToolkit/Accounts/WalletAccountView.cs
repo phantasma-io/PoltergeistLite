@@ -81,7 +81,8 @@ namespace Poltergeist.UiToolkit.Accounts
                 SetStatusText,
                 SetActionsEnabled,
                 ShowSendProgressAsync,
-                StartConfirmationAsync);
+                StartConfirmationAsync,
+                ConfirmSendAnywayAsync);
             transactionOrchestrator = new WalletTransactionOrchestrator(() => AccountManager.Instance, transactionUi);
             this.sharedAuthUi = sharedAuthUi ?? throw new ArgumentNullException(nameof(sharedAuthUi));
             this.modalHost = modalHost ?? throw new ArgumentNullException(nameof(modalHost));
@@ -1062,6 +1063,15 @@ namespace Poltergeist.UiToolkit.Accounts
                 ? transactionDialogs.StartConfirmationAsync(hash, refreshBalanceAfterConfirmation)
                 : Task.FromResult((Hash.Null, (TransactionResult)null, "Transaction UI is not ready."));
         }
+
+        // The send path asks this before it sends a transaction the node expects to fail. The
+        // Enter key does not answer it, so a stray keystroke cannot send the transaction.
+        private async Task<bool> ConfirmSendAnywayAsync(string warning)
+        {
+            var result = await WalletUiModalHelper.ShowConfirmAsync(modalHost, "Warning", warning, "Send anyway", "Cancel", enterConfirms: false);
+            return result == PromptResult.Success;
+        }
+
 
         private void HideModal()
         {
