@@ -199,7 +199,10 @@ namespace Poltergeist.Wallet
         // NFT holds. Nothing is signed.
         private Task<FeePlan> PlanThroughNodeAsync(TxMsg tx, IKeyPair[] keys)
         {
-            var api = _apiProvider();
+            // The constructor allows the API to be left out, because a caller that only needs the
+            // offline estimate never reaches this method. Such a caller asking for an NFT burn has
+            // to read what it did wrong, not a null reference.
+            var api = _apiProvider?.Invoke();
             if (api == null)
             {
                 throw new InvalidOperationException("Phantasma API is not available yet.");
