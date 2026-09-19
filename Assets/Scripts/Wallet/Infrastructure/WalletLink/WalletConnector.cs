@@ -534,7 +534,7 @@ namespace Poltergeist
                             // in the number on the confirmation. When no estimate can be made, the
                             // transaction can still be sent, and the confirmation says so.
                             var fee = await QuoteDappScriptAsync(accountManager, chain, script, payload);
-                            var draft = WalletTransactionDraft.ForSingleScript(description, script, chain, fee, pow, payload, dappSupplied: true);
+                            var draft = WalletTransactionDraft.ForSingleScript(description, script, chain, fee, pow, payload);
                             var (hash, _, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
                             callback(hash, sendError);
@@ -628,7 +628,7 @@ namespace Poltergeist
                         if (consent)
                         {
                             var fee = await QuoteDappCarbonAsync(accountManager, txMsg);
-                            var draft = WalletTransactionDraft.ForCarbon(description, txMsg, DomainSettings.RootChainName, fee, dappSupplied: true);
+                            var draft = WalletTransactionDraft.ForCarbon(description, txMsg, DomainSettings.RootChainName, fee);
                             var (hash, txResult, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
 
@@ -1159,7 +1159,7 @@ namespace Poltergeist
 
                             var fee = await QuoteDappScriptAsync(accountManager, tx.ChainName, tx.Script, tx.Payload);
                             var draft = WalletTransactionDraft.ForSingleScript(description, tx.Script, tx.ChainName,
-                                fee, ProofOfWork.None, tx.Payload, dappSupplied: true);
+                                fee, ProofOfWork.None, tx.Payload);
                             var (routedHash, _, routedError) = await sendUi.SendTransactionDraftAsync(draft);
                             WindowActivator.Instance.Restore();
                             if (routedHash == Hash.Null && string.IsNullOrEmpty(routedError))

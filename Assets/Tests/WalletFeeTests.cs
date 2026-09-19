@@ -682,14 +682,14 @@ namespace Phantasma.Tests
         // dapp runs before the transaction is priced, so nothing there was an answer about the
         // verdict, and the send panel that follows accepts the Enter key as Send. An exemption for
         // a dapp draft therefore let a stray keystroke pay the whole offer of a transaction the
-        // chain is expected to reject.
+        // chain is expected to reject. The draft below is built the way the Link paths build one.
         [Test]
         public void AbortVerdict_ADappTransactionIsAskedAboutToo()
         {
             var quote = AbortedDappQuote("Constraint failed: balance too low", 5_000_000_000, 200_000, 1_000_000);
             var draftType = FindType("Poltergeist.Wallet.WalletTransactionDraft");
             var forCarbon = draftType.GetMethod("ForCarbon");
-            var draft = forCarbon.Invoke(null, new object[] { "burn", new TxMsg(), "main", quote, null, true });
+            var draft = forCarbon.Invoke(null, new object[] { "burn", new TxMsg(), "main", quote, null });
 
             var needsQuestion = OrchestratorType.GetMethod("NeedsSendAnywayConfirmation");
             var phantasma = Enum.Parse(FindType("Poltergeist.PlatformKind"), "Phantasma");
@@ -697,7 +697,7 @@ namespace Phantasma.Tests
             Assert.IsTrue((bool)needsQuestion.Invoke(null, new[] { draft, phantasma }),
                 "a dapp draft with a verdict has to be asked about, like the wallet's own");
 
-            var quiet = forCarbon.Invoke(null, new object[] { "burn", new TxMsg(), "main", QuoteWithoutAVerdict(), null, true });
+            var quiet = forCarbon.Invoke(null, new object[] { "burn", new TxMsg(), "main", QuoteWithoutAVerdict(), null });
             Assert.IsFalse((bool)needsQuestion.Invoke(null, new[] { quiet, phantasma }),
                 "a draft the dry run did not reject must not raise a question");
         }
