@@ -70,6 +70,9 @@ namespace Poltergeist.Wallet
         private readonly Func<PhantasmaAPI> _apiProvider;
         private readonly Func<string> _walletIdentifier;
 
+        // The margin the user set, read on every estimate. It is zero unless someone changed it.
+        private readonly Func<int> _offerMarginPercent;
+
         // A hook for the tests. EditMode tests put a prepared answer here in place of the real
         // Tier-2 request. They can then run the refine, abort and mute paths without a network.
         private readonly Func<string, Task<EstimateTransactionResult>> _estimateTransactionOverride;
@@ -77,7 +80,8 @@ namespace Poltergeist.Wallet
         public WalletFeeEstimator(WalletGasConfigProvider gasConfig,
             Func<PhantasmaAPI> apiProvider,
             Func<string> walletIdentifier,
-            Func<string, Task<EstimateTransactionResult>> estimateTransactionOverride = null)
+            Func<string, Task<EstimateTransactionResult>> estimateTransactionOverride = null,
+            Func<int> offerMarginPercent = null)
         {
             _gasConfig = gasConfig ?? throw new ArgumentNullException(nameof(gasConfig));
             if (apiProvider == null && estimateTransactionOverride == null)
@@ -88,6 +92,15 @@ namespace Poltergeist.Wallet
             _apiProvider = apiProvider;
             _walletIdentifier = walletIdentifier ?? throw new ArgumentNullException(nameof(walletIdentifier));
             _estimateTransactionOverride = estimateTransactionOverride;
+            _offerMarginPercent = offerMarginPercent;
+        }
+
+        // Raises the offer of a transaction the wallet builds itself by the user's margin. A
+        // transaction a dapp built keeps the ceilings the dapp chose, so this is never applied to
+        // one.
+        private WalletFeeEstimate WithOfferMargin(WalletFeeEstimate estimate)
+        {
+            return estimate.WithOfferMargin(_offerMarginPercent == null ? 0 : _offerMarginPercent());
         }
 
         /// <summary>
@@ -132,7 +145,8 @@ namespace Poltergeist.Wallet
         {
             var snapshot = await RequireGasConfigAsync();
             var plan = FeePlanner.Plan(tx, snapshot.Config, PlanOptionsFor(tx, options));
-            return await RefineWithTier2Async(WalletFeeEstimate.FromPlan(plan), ProbeFor(tx, plan, snapshot), snapshot);
+            var estimate = WithOfferMargin(WalletFeeEstimate.FromPlan(plan));
+            return await RefineWithTier2Async(estimate, ProbeFor(tx, plan, estimate, snapshot), snapshot);
         }
 
         /// <summary>
@@ -160,7 +174,8 @@ namespace Poltergeist.Wallet
 
             var snapshot = await RequireGasConfigAsync();
             var plan = await PlanThroughNodeAsync(tx, keys);
-            return await RefineWithTier2Async(WalletFeeEstimate.FromPlan(plan), ProbeFor(tx, plan, snapshot), snapshot);
+            var estimate = WithOfferMargin(WalletFeeEstimate.FromPlan(plan));
+            return await RefineWithTier2Async(estimate, ProbeFor(tx, plan, estimate, snapshot), snapshot);
         }
 
         /// <summary>
@@ -185,12 +200,15 @@ namespace Poltergeist.Wallet
             return planned;
         }
 
-        // Returns the copy of the transaction that the dry-run is run on. It carries the planned
-        // ceilings and an expiry that has not passed. The caller's own transaction is not changed,
-        // so the send path can stamp its own values on it later.
-        private static TxMsg ProbeFor(in TxMsg tx, FeePlan plan, WalletGasConfigSnapshot snapshot)
+        // Returns the copy of the transaction that the dry-run is run on. It carries the ceilings
+        // that will really be offered, which are the planned ones plus the user's margin, and an
+        // expiry that has not passed. The caller's own transaction is not changed, so the send path
+        // can stamp its own values on it later.
+        private static TxMsg ProbeFor(in TxMsg tx, FeePlan plan, WalletFeeEstimate estimate, WalletGasConfigSnapshot snapshot)
         {
             var probe = plan.Apply(tx);
+            probe.maxGas = estimate.MaxGas;
+            probe.maxData = estimate.MaxData;
             probe.expiry = EstimateExpiryMs(snapshot);
             return probe;
         }
@@ -284,7 +302,10 @@ namespace Poltergeist.Wallet
             inputs.EnvelopeBytes = (uint)(SignedTxMsg.EnvelopeBytes(converted, WitnessCount) + payloadBytes.Length);
 
             var tier1 = NativeFeeEstimator.EstimateNativeFee(kind, snapshot.Config, inputs);
-            var estimate = WalletFeeEstimate.FromScriptBudget(tier1.MaxGas, tier1.MaxData, tier1.ExpectedGasBill);
+            // The margin is applied before the script is built, because a script declares its own
+            // ceiling and cannot be changed afterwards. BuildScriptWithGasAsync takes the limit for
+            // the final script from this estimate.
+            var estimate = WithOfferMargin(WalletFeeEstimate.FromScriptBudget(tier1.MaxGas, tier1.MaxData, tier1.ExpectedGasBill));
 
             if (gasFromPublicKey == null)
             {
@@ -295,7 +316,7 @@ namespace Poltergeist.Wallet
             // same value the node's converter uses for a script transaction, which is no limit at
             // all. A script sets no storage ceiling of its own.
             var probe = converted;
-            probe.maxGas = DeclaredCeilingOf(script, tier1.MaxGas);
+            probe.maxGas = DeclaredCeilingOf(script, estimate.MaxGas);
             probe.maxData = ulong.MaxValue;
             probe.expiry = EstimateExpiryMs(snapshot);
             probe.payload = PayloadForWire(payloadBytes);

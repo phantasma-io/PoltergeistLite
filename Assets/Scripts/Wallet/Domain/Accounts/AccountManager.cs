@@ -220,7 +220,8 @@ namespace Poltergeist
             // Built before RpcHealth. UpdateAPIs clears the cached gas config, and RpcHealth is
             // what calls UpdateAPIs when it moves to another endpoint.
             GasConfigProvider = new WalletGasConfigProvider(() => phantasmaApi);
-            FeeEstimator = new WalletFeeEstimator(GasConfigProvider, () => phantasmaApi, () => WalletIdentifier);
+            FeeEstimator = new WalletFeeEstimator(GasConfigProvider, () => phantasmaApi, () => WalletIdentifier,
+                offerMarginPercent: () => Settings.feeOfferMarginPercent);
             _rpcHealth = new RpcHealth(() => Settings, () => UpdateAPIs());
             Settings = WalletRuntime.GetSettings();
 

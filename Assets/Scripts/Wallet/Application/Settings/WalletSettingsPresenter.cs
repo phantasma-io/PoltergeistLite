@@ -181,6 +181,19 @@ namespace Poltergeist.Wallet
             }
         }
 
+        /// <summary>
+        /// Sets the percentage added to the ceilings a transaction offers. An unreadable value
+        /// leaves the setting alone, like the other numeric fields of this screen.
+        /// </summary>
+        public void SetFeeOfferMarginPercent(string value)
+        {
+            var settings = GetSettings();
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            {
+                settings.feeOfferMarginPercent = Mathf.Clamp(parsed, 0, 100);
+            }
+        }
+
         public void SetLogOverwriteMode(bool value)
         {
             GetSettings().logOverwriteMode = value;

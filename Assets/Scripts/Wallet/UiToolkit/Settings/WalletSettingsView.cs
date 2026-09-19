@@ -67,6 +67,7 @@ namespace Poltergeist.UiToolkit.Settings
         private TextField nexusNameField;
         private TextField balanceThresholdField;
         private TextField balancePrecisionField;
+        private TextField feeOfferMarginField;
         private TextField framerateField;
         private TextField uiScaleMultiplierField;
         private TextField windowWidthField;
@@ -479,6 +480,9 @@ namespace Poltergeist.UiToolkit.Settings
                     presenter.SetShowUnstableTools(value);
                     UpdateUnstableToolVisibility(devModeToggle?.value ?? false, value);
                 }));
+            feeOfferMarginField = WalletUiFormFactory.CreateTextField("Fee offer margin (%)", string.Empty, value => OnChanged(() => presenter.SetFeeOfferMarginPercent(value)));
+            advancedSection.Add(WalletUiFormFactory.CreateLabeledRow("Fee offer margin (%)", feeOfferMarginField,
+                "0 offers exactly what the fee plan says. A margin raises the offer only. What a transaction does not use comes back, and a transaction that fails pays for the work the chain did, up to the whole offer. A margin also raises the balance you need to send at all."));
             advancedSection.Add(WalletUiFormFactory.CreateLabeledRow(string.Empty, logOverwriteToggle));
             advancedSection.Add(WalletUiFormFactory.CreateLabeledRow(string.Empty, devModeToggle));
             devNoValidationRow = WalletUiFormFactory.CreateLabeledRow(string.Empty, devNoValidationToggle);
@@ -786,6 +790,7 @@ namespace Poltergeist.UiToolkit.Settings
 
             balanceThresholdField.value = snapshot.BalanceDisplayThresholdText ?? string.Empty;
             balancePrecisionField.value = snapshot.BalanceDisplayPrecisionText ?? string.Empty;
+            feeOfferMarginField.value = snapshot.FeeOfferMarginPercentText ?? string.Empty;
             framerateField.value = snapshot.UiFramerateText ?? string.Empty;
             uiScaleMultiplierField.value = snapshot.UiScaleMultiplierText ?? string.Empty;
             windowWidthField.value = snapshot.InitialWindowWidthText ?? string.Empty;

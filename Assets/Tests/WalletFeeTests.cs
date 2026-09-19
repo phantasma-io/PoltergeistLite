@@ -94,10 +94,13 @@ namespace Phantasma.Tests
         }
 
         private static object MakeEstimator(object provider, string walletIdentifier,
-            Func<string, Task<EstimateTransactionResult>> tier2)
+            Func<string, Task<EstimateTransactionResult>> tier2, int offerMarginPercent = 0)
         {
             var ctor = EstimatorType.GetConstructors().Single();
-            return ctor.Invoke(new object[] { provider, null, (Func<string>)(() => walletIdentifier), tier2 });
+            return ctor.Invoke(new object[]
+            {
+                provider, null, (Func<string>)(() => walletIdentifier), tier2, (Func<int>)(() => offerMarginPercent)
+            });
         }
 
         private static object DefaultProvider()
@@ -735,6 +738,64 @@ namespace Phantasma.Tests
             var otherNexus = new Transaction("mainnet", "main", script, expiry, new byte[8]);
             StringAssert.Contains("nexus mismatch", (string)describe.Invoke(null, new object[] { otherNexus, "simnet" }),
                 "the wallet only works on its own nexus");
+        }
+
+
+        // The margin is the one number a sender of this chain controls, and it buys nothing but
+        // room for the wallet's own estimate to be wrong on the low side. It therefore moves the
+        // offer and must never move the bill the user is shown, which is what the chain settles.
+        [Test]
+        public void OfferMargin_RaisesTheOfferAndLeavesTheBillAlone()
+        {
+            var plain = EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2), MakeTransfer("PGL2.0.4", CustomTokenId));
+            var withMargin = EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2, offerMarginPercent: 10),
+                MakeTransfer("PGL2.0.4", CustomTokenId));
+
+            Assert.AreEqual(Prop<ulong>(plain, "MaxGas") * 110 / 100, Prop<ulong>(withMargin, "MaxGas"),
+                "the gas ceiling carries the margin");
+            Assert.AreEqual(Prop<ulong>(plain, "MaxData") * 110 / 100, Prop<ulong>(withMargin, "MaxData"),
+                "the storage ceiling carries it too, because the chain aborts on storage as well");
+            Assert.AreEqual(Prop<ulong>(plain, "ExpectedGasBill"), Prop<ulong>(withMargin, "ExpectedGasBill"),
+                "the bill is what the chain settles, and a larger offer does not change it");
+        }
+
+        // A script declares its ceiling inside itself, so the margin has to be in the number the
+        // final script is built with. Applying it after the build would offer one number and
+        // declare another, which is the mismatch the node refuses.
+        [Test]
+        public void OfferMargin_IsInsideTheCeilingTheScriptDeclares()
+        {
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2, offerMarginPercent: 25);
+
+            var calls = new System.Collections.Generic.List<BigInteger>();
+            Func<BigInteger, BigInteger, byte[]> buildScript = (price, limit) =>
+            {
+                calls.Add(limit);
+                return new byte[16 + limit.ToByteArray().Length];
+            };
+
+            var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
+            var task = (Task)method.Invoke(estimator, new object[]
+            {
+                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null
+            });
+            task.GetAwaiter().GetResult();
+            var result = task.GetType().GetProperty("Result").GetValue(task);
+            var estimate = result.GetType().GetField("Item2").GetValue(result);
+
+            var plain = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
+            var plainTask = (Task)method.Invoke(plain, new object[]
+            {
+                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null
+            });
+            plainTask.GetAwaiter().GetResult();
+            var plainEstimate = plainTask.GetType().GetProperty("Result").GetValue(plainTask).GetType()
+                .GetField("Item2").GetValue(plainTask.GetType().GetProperty("Result").GetValue(plainTask));
+
+            Assert.AreEqual(calls[1], Prop<BigInteger>(estimate, "ScriptGasLimit"),
+                "the script must be built with the ceiling the estimate reports");
+            Assert.Greater(Prop<ulong>(estimate, "MaxGas"), Prop<ulong>(plainEstimate, "MaxGas"),
+                "the margin has to reach the ceiling of a script as well");
         }
 
     }

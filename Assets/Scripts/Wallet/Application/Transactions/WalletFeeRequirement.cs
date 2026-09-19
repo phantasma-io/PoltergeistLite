@@ -79,11 +79,22 @@ namespace Poltergeist.Wallet
                 return "Account state is unavailable.";
             }
 
-            return DescribeShortfall(estimate,
+            var shortfall = DescribeShortfall(estimate,
                 state.GetAvailableAmount(DomainSettings.FuelTokenSymbol),
                 state.GetAvailableAmount(DomainSettings.StakingTokenSymbol),
                 symbol => Tokens.GetTokenDecimals(symbol, PlatformKind.Phantasma),
                 accountManager.Settings.balanceDisplayPrecision);
+
+            // A margin the user set is part of the offer, so it is part of what they have to hold.
+            // Without this line the wallet would refuse a transaction the plan alone covers, and
+            // the reason would be a setting they may not remember.
+            var margin = accountManager.Settings.feeOfferMarginPercent;
+            if (shortfall != null && margin > 0)
+            {
+                shortfall += $"\nThe fee offer margin of {margin}% in the Advanced settings is part of that offer.";
+            }
+
+            return shortfall;
         }
 
         /// <summary>

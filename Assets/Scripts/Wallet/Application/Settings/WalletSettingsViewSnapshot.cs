@@ -70,6 +70,7 @@ namespace Poltergeist.Wallet
 
             BalanceDisplayThresholdText = settings.balanceDisplayThreshold.ToString(CultureInfo.InvariantCulture);
             BalanceDisplayPrecisionText = settings.balanceDisplayPrecision.ToString();
+            FeeOfferMarginPercentText = settings.feeOfferMarginPercent.ToString();
             UiFramerateText = settings.uiFramerate.ToString();
             InitialWindowWidthText = settings.initialWindowWidth.ToString();
             InitialWindowHeightText = settings.initialWindowHeight.ToString();
@@ -120,6 +121,7 @@ namespace Poltergeist.Wallet
 
         public string BalanceDisplayThresholdText { get; }
         public string BalanceDisplayPrecisionText { get; }
+        public string FeeOfferMarginPercentText { get; }
         public string UiFramerateText { get; }
         public string InitialWindowWidthText { get; }
         public string InitialWindowHeightText { get; }

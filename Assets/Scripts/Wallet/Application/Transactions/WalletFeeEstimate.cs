@@ -159,6 +159,36 @@ namespace Poltergeist.Wallet
                 refined.ExpectedEscrowAtoms, refined.ExpectedRefundAtoms, refined.IsExact, refined.AbortReason);
         }
 
+        /// <summary>
+        /// Returns the same expected numbers with the two ceilings raised by
+        /// <paramref name="percent"/>. Zero or less returns this estimate unchanged.
+        /// </summary>
+        /// <remarks>
+        /// Only the offer moves. The expected bill and the expected deposit say what the chain is
+        /// going to settle, and a larger offer does not change either of them.
+        /// The user sets this margin, and it is zero by default. See
+        /// <see cref="Settings.feeOfferMarginPercent"/> for why it exists and what it buys.
+        /// </remarks>
+        public WalletFeeEstimate WithOfferMargin(int percent)
+        {
+            if (percent <= 0)
+            {
+                return this;
+            }
+
+            return new WalletFeeEstimate(Raise(MaxGas, percent), Raise(MaxData, percent), ExpectedGasBill,
+                ExpectedEscrowAtoms, ExpectedRefundAtoms, IsExact, AbortReason);
+        }
+
+        // Adds the percentage. The arithmetic runs wide, because a ceiling near the top of its
+        // range would otherwise wrap round to a tiny offer, and the chain would refuse the
+        // transaction for an offer far below its bill.
+        private static ulong Raise(ulong value, int percent)
+        {
+            var raised = (BigInteger)value * (100 + percent) / 100;
+            return raised > ulong.MaxValue ? ulong.MaxValue : (ulong)raised;
+        }
+
         /// <summary>Returns the same numbers, marked with a Tier-2 abort verdict.</summary>
         public WalletFeeEstimate WithAbort(string reason)
         {

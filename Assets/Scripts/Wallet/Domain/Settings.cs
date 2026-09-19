@@ -158,6 +158,7 @@ namespace Poltergeist
         public const string UseVmTransactionsTag = "use.vm.transactions";
         public const string BalanceDisplayThresholdTag = "balance.display.threshold";
         public const string BalanceDisplayPrecisionTag = "balance.display.precision";
+        public const string FeeOfferMarginPercentTag = "fee.offer.margin.percent";
         public const string LogFolderPathTag = "log.folder.path";
 
         public string phantasmaRPCURL;
@@ -188,6 +189,20 @@ namespace Poltergeist
         public bool useVmTransactions;
         public decimal balanceDisplayThreshold;
         public int balanceDisplayPrecision;
+
+        /// <summary>
+        /// Percentage added to the gas and storage ceilings a transaction offers. Zero offers
+        /// exactly what the fee plan says.
+        /// </summary>
+        /// <remarks>
+        /// This chain has no fee market. A larger offer buys no speed and no priority, because the
+        /// only numbers a sender controls are the two ceilings. It buys one thing: room for the
+        /// wallet's own estimate to be wrong on the low side. The unused part of an offer is not
+        /// charged, so the margin costs nothing on a transaction that works.
+        /// The default is zero on purpose. A hidden pad would cover up defects in the estimate,
+        /// which is why the SDK removed the one it used to add.
+        /// </remarks>
+        public int feeOfferMarginPercent;
         public string logFolderPath;
 
         public override string ToString()
@@ -215,6 +230,7 @@ namespace Poltergeist
                 "Use VM transactions: " + this.useVmTransactions + "\n" +
                 "Balance min: " + this.balanceDisplayThreshold + "\n" +
                 "Balance precision: " + this.balanceDisplayPrecision + "\n" +
+                "Fee offer margin: " + this.feeOfferMarginPercent + "%\n" +
                 "Log folder: " + (string.IsNullOrWhiteSpace(this.logFolderPath) ? "<default>" : this.logFolderPath);
         }
 
@@ -281,6 +297,12 @@ namespace Poltergeist
             if (balanceDisplayPrecision < 0 || balanceDisplayPrecision > 18)
             {
                 balanceDisplayPrecision = defaultBalancePrecision;
+            }
+
+            feeOfferMarginPercent = PlayerPrefs.GetInt(FeeOfferMarginPercentTag, 0);
+            if (feeOfferMarginPercent < 0 || feeOfferMarginPercent > 100)
+            {
+                feeOfferMarginPercent = 0;
             }
 
             this.uiFramerate = PlayerPrefs.GetInt(UiFramerateTag, -1);
@@ -443,6 +465,7 @@ namespace Poltergeist
             PlayerPrefs.SetString(CurrencyTag, this.currency);
             PlayerPrefs.SetString(BalanceDisplayThresholdTag, this.balanceDisplayThreshold.ToString(CultureInfo.InvariantCulture));
             PlayerPrefs.SetInt(BalanceDisplayPrecisionTag, this.balanceDisplayPrecision);
+            PlayerPrefs.SetInt(FeeOfferMarginPercentTag, this.feeOfferMarginPercent);
             PlayerPrefs.SetInt(UiFramerateTag, this.uiFramerate);
             PlayerPrefs.SetFloat(UiScaleMultiplierTag, this.uiScaleMultiplier);
             PlayerPrefs.SetString(UiPreviewDeviceTag, this.uiPreviewDevice.ToString());
