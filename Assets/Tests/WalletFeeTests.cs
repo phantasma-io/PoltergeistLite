@@ -558,7 +558,7 @@ namespace Phantasma.Tests
 
             var warning = DescribeAbortWarning(quote);
             StringAssert.Contains("balance too low", warning, "the user has to see the reason the node gave");
-            StringAssert.Contains("0.5", warning, "an aborted transaction pays the whole offer, so the offer is the price shown");
+            StringAssert.Contains("0.5", warning, "the offer is the most such a transaction can cost, so the offer is the number shown");
             StringAssert.Contains(DomainSettings.FuelTokenSymbol, warning);
             StringAssert.DoesNotContain("0.0001", warning, "the expected bill is not what an aborted transaction costs");
             StringAssert.Contains("storage deposit", warning, "a transaction that escrows something gets its deposit back");

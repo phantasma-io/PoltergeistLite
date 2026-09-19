@@ -180,10 +180,15 @@ namespace Poltergeist.Wallet
         /// gave, and what sending it anyway costs. Returns null when the dry run raised nothing.
         /// </summary>
         /// <remarks>
-        /// The whole offer is billed for a transaction that aborts, so the cost of going on is
-        /// <see cref="WalletFeeEstimate.MaxGas"/> and not the expected bill. The storage deposit is
-        /// a different matter. It is only taken for rows that are really written, so an aborted
-        /// transaction gives it back.
+        /// The number shown is the offer, <see cref="WalletFeeEstimate.MaxGas"/>, and not the
+        /// expected bill. The expected bill says what a transaction that works costs, and this one
+        /// is not expected to work.
+        /// A transaction the chain stops part way is billed for the work it did before it stopped,
+        /// which is less than the offer. A transaction whose offer is too small to finish is billed
+        /// the whole offer. The text therefore names the offer as the most it can cost, and does
+        /// not promise the whole of it will be taken.
+        /// The storage deposit is a different matter. It is only taken for rows that are really
+        /// written, so a transaction that stops gives it back.
         /// </remarks>
         public static string DescribeAbortWarning(WalletFeeEstimate fee, uint fuelDecimals)
         {
@@ -194,7 +199,7 @@ namespace Poltergeist.Wallet
 
             var warning = "This transaction is expected to fail on-chain.\n" +
                           $"Reason: {fee.AbortReason}\n" +
-                          $"Sending it anyway pays the whole offer of {WalletAmountFormatter.Format(fee.MaxGasAmount, fuelDecimals)} {DomainSettings.FuelTokenSymbol}, and the transaction does nothing.";
+                          $"If you send it, it does nothing and you still pay for the work the chain does, up to the whole offer of {WalletAmountFormatter.Format(fee.MaxGasAmount, fuelDecimals)} {DomainSettings.FuelTokenSymbol}.";
 
             if (fee.MaxData > 0)
             {
