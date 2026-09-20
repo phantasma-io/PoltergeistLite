@@ -140,7 +140,49 @@ public static class NftImages
         }
     }
 
-    private static int imagesLoadedSimultaneously = 0;
+    // A public IPFS gateway answers a burst of requests with "429 Too Many Requests". The wallet
+    // asks for one image per NFT, so opening a token with eighty of them is exactly such a burst.
+    // Three at a time is enough to fill a screen quickly and stays under what a shared gateway
+    // tolerates.
+    private static readonly SemaphoreSlim DownloadGate = new SemaphoreSlim(3, 3);
+
+    // How long a failed address is left alone. Without it every redraw of the list would ask the
+    // gateway again for a picture that just failed, which is what earns the rate limit in the first
+    // place. The wait is short enough that a refresh a minute later tries again.
+    private static readonly TimeSpan RetryDelayAfterFailure = TimeSpan.FromSeconds(60);
+    private static readonly Dictionary<string, DateTime> FailedAt = new Dictionary<string, DateTime>();
+
+    // Two more attempts, spaced out, for the one failure that is worth repeating at once: the
+    // gateway saying there are too many requests. Anything else is reported and left alone.
+    private static readonly int[] RetryDelaysMs = { 1000, 3000 };
+
+    private static bool FailedRecently(string url)
+    {
+        lock (FailedAt)
+        {
+            DateTime when;
+            if (!FailedAt.TryGetValue(url, out when))
+            {
+                return false;
+            }
+
+            if (DateTime.UtcNow - when < RetryDelayAfterFailure)
+            {
+                return true;
+            }
+
+            FailedAt.Remove(url);
+            return false;
+        }
+    }
+
+    private static void RememberFailure(string url)
+    {
+        lock (FailedAt)
+        {
+            FailedAt[url] = DateTime.UtcNow;
+        }
+    }
 
     public static Texture2D CreateReadable(this Texture2D texture)
     {
@@ -237,18 +279,19 @@ public static class NftImages
             return;
         }
 
-        while (imagesLoadedSimultaneously > 5)
+        if (FailedRecently(url))
         {
-            await Task.Yield();
-
-            // Trying to avoid downloading same image multiple times.
-            if (CheckIfImageLoaded(url))
-            {
-                return;
-            }
+            return;
         }
 
-        imagesLoadedSimultaneously++;
+        await DownloadGate.WaitAsync(cancellationToken);
+
+        // Another image of the same address may have arrived while this one waited for its turn.
+        if (CheckIfImageLoaded(url))
+        {
+            DownloadGate.Release();
+            return;
+        }
 
         try
         {
@@ -277,35 +320,43 @@ public static class NftImages
 
             Log.Write("NFT image loading: Full URL: " + normalizedUrl);
 
-            UnityWebRequest request;
-            try
+            UnityWebRequest request = null;
+            for (var attempt = 0; ; attempt++)
             {
-                request = UnityWebRequestTexture.GetTexture(normalizedUrl);
+                try
+                {
+                    request = UnityWebRequestTexture.GetTexture(normalizedUrl);
+                }
+                catch (Exception e) when (e is UriFormatException || e is ArgumentException)
+                {
+                    Log.WriteWarning($"NFT image loading: Failed to build request for '{normalizedUrl}': {e.Message}");
+                    return;
+                }
+
+                await SendRequestAsync(request, cancellationToken);
+
+                // 429 means the gateway is shedding load, not that the picture is missing. Waiting
+                // and asking again is the only thing that helps, and it has to be bounded.
+                if (request.responseCode != 429 || attempt >= RetryDelaysMs.Length)
+                {
+                    break;
+                }
+
+                Log.Write($"NFT image loading: gateway asked to slow down, retrying in {RetryDelaysMs[attempt]} ms: {normalizedUrl}");
+                request.Dispose();
+                await Task.Delay(RetryDelaysMs[attempt], cancellationToken);
             }
-            catch (Exception e) when (e is UriFormatException || e is ArgumentException)
-            {
-                Log.WriteWarning($"NFT image loading: Failed to build request for '{normalizedUrl}': {e.Message}");
-                return;
-            }
-            // Log.Write("NFT image loading: Sending request...");
-            await SendRequestAsync(request, cancellationToken);
             // var downloadedBytes = request.downloadHandler?.data?.Length ?? 0;
             // Log.Write($"NFT image loading: Request finished. result={request.result}, status={request.responseCode}, bytes={downloadedBytes}, error={request.error}");
             if (request.result == UnityWebRequest.Result.ConnectionError || request.result == UnityWebRequest.Result.ProtocolError || request.result == UnityWebRequest.Result.DataProcessingError)
             {
                 Log.Write(request.error);
 
-                var image = new Image();
-                image.Url = url;
-                image.Texture = null;
-                image.Symbol = symbol.ToLowerInvariant();
-                image.NftId = nftId;
-
-                lock (Images)
-                {
-                    if (!CheckIfImageLoaded(image.Url))
-                        Images.Add(image.Url, image);
-                }
+                // A failure is not an answer about the picture, so it is not stored as one. Storing
+                // it used to mean the address was treated as loaded with no texture for the rest of
+                // the session, and the image never came back without a restart. It is remembered as
+                // a failure instead, which keeps the next redraw from asking again at once.
+                RememberFailure(url);
             }
             else
             {
@@ -339,7 +390,7 @@ public static class NftImages
         }
         finally
         {
-            imagesLoadedSimultaneously--;
+            DownloadGate.Release();
         }
     }
 
