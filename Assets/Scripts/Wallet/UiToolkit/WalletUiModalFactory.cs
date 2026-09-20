@@ -18,6 +18,15 @@ namespace Poltergeist.UiToolkit
         {
             var window = WalletUiCommon.CreateModalPanel(540, 900);
             window.style.maxWidth = new Length(95, LengthUnit.Percent);
+            // The caption of this window carries the whole transaction description, including the
+            // fee and any warning, and those lines sit at its end. Without a cap the window grew
+            // past the screen and pushed them out of sight, so the user answered without seeing
+            // them.
+            window.style.maxHeight = new Length(90, LengthUnit.Percent);
+            window.style.minHeight = 0;
+            window.style.flexShrink = 1;
+            window.style.flexGrow = 0;
+            window.style.overflow = Overflow.Hidden;
 
             title = new Label("Input")
             {
@@ -27,7 +36,8 @@ namespace Poltergeist.UiToolkit
                     fontSize = 20,
                     color = WalletUiTheme.TextPrimary,
                     unityTextAlign = TextAnchor.MiddleLeft,
-                    marginBottom = 8
+                    marginBottom = 8,
+                    flexShrink = 0
                 }
             };
             applyDefaultFont?.Invoke(title);
@@ -45,7 +55,16 @@ namespace Poltergeist.UiToolkit
                 }
             };
             applyDefaultFont?.Invoke(caption);
-            window.Add(caption);
+
+            // The caption scrolls. Everything below it, which is the input and the buttons, keeps
+            // its place. See the note on the body of the send panel for why the flex values of the
+            // helper are changed here.
+            var captionScroll = WalletUiCommon.CreateScrollView();
+            captionScroll.style.flexGrow = 0;
+            captionScroll.style.flexBasis = StyleKeyword.Auto;
+            captionScroll.style.flexShrink = 1;
+            captionScroll.Add(caption);
+            window.Add(captionScroll);
 
             input = new TextField
             {
@@ -54,6 +73,7 @@ namespace Poltergeist.UiToolkit
                 maskChar = '*',
             };
             WalletUiCommon.StyleModalInput(input, false, 40);
+            input.style.flexShrink = 0;
             window.Add(input);
 
             var modalButtons = new VisualElement
@@ -63,7 +83,8 @@ namespace Poltergeist.UiToolkit
                     flexDirection = FlexDirection.Row,
                     alignItems = Align.Center,
                     justifyContent = Justify.FlexEnd,
-                    marginTop = 4
+                    marginTop = 4,
+                    flexShrink = 0
                 }
             };
             applyDefaultFont?.Invoke(modalButtons);

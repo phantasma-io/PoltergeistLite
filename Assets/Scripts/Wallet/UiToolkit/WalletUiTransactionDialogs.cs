@@ -117,6 +117,14 @@ namespace Poltergeist.UiToolkit
             // hard cap stays full-size on desktop (capped at 540) but shrinks to fit a phone screen.
             panel.style.width = new Length(100, LengthUnit.Percent);
             panel.style.maxWidth = 540;
+            // The height is capped the same way the list dialog caps it. The description can be
+            // long, and without a cap the panel grew past the screen and its text was drawn over
+            // the title and over the buttons.
+            panel.style.maxHeight = new Length(90, LengthUnit.Percent);
+            panel.style.minHeight = 0;
+            panel.style.flexShrink = 1;
+            panel.style.flexGrow = 0;
+            panel.style.overflow = Overflow.Hidden;
             panel.style.display = DisplayStyle.None;
 
             var title = new Label("Preparing transaction")
@@ -127,7 +135,8 @@ namespace Poltergeist.UiToolkit
                     fontSize = 20,
                     color = WalletUiTheme.TextPrimary,
                     marginBottom = 10,
-                    unityTextAlign = TextAnchor.MiddleCenter
+                    unityTextAlign = TextAnchor.MiddleCenter,
+                    flexShrink = 0
                 }
             };
             ApplyDefaultFont(title);
@@ -145,7 +154,19 @@ namespace Poltergeist.UiToolkit
                 }
             };
             ApplyDefaultFont(sendProgressLabel);
-            panel.Add(sendProgressLabel);
+
+            // The text sits in a scroll view, so the title and the buttons keep their place
+            // whatever the description says.
+            // CreateScrollView is written for a list that fills a screen of its own: it starts at
+            // a base size of zero and grows into the space it is given. This panel is only as tall
+            // as its content, so the body has to start at its natural height instead, and shrink
+            // only once the panel reaches the cap above.
+            var body = WalletUiCommon.CreateScrollView();
+            body.style.flexGrow = 0;
+            body.style.flexBasis = StyleKeyword.Auto;
+            body.style.flexShrink = 1;
+            body.Add(sendProgressLabel);
+            panel.Add(body);
 
             var buttons = new VisualElement
             {
@@ -153,7 +174,8 @@ namespace Poltergeist.UiToolkit
                 {
                     flexDirection = FlexDirection.Row,
                     justifyContent = Justify.FlexEnd,
-                    marginTop = 8
+                    marginTop = 8,
+                    flexShrink = 0
                 }
             };
             var cancelBtn = WalletUiCommon.CreateSecondaryButton("Cancel", OnSendProgressCancel, 16, 36);
