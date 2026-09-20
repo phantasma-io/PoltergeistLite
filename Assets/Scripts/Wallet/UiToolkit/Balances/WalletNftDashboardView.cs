@@ -1869,6 +1869,10 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
+            // They belong to someone else now. The index the list is read from still reports them
+            // for a while, so they are taken out here instead of leaving the user to press Refresh.
+            AccountManager.Instance?.ForgetNfts(symbol, selectedIds);
+
             context.ViewState.NftScrollY = 0f;
             nftPresenter.ClearSelection();
             context.ViewState.MarkNftDirty(symbol);
@@ -1921,6 +1925,9 @@ namespace Poltergeist.UiToolkit.Balances
             {
                 return;
             }
+
+            // They do not exist any more, see the note in the transfer above.
+            AccountManager.Instance?.ForgetNfts(symbol, selectedIds);
 
             context.ViewState.NftScrollY = 0f;
             nftPresenter.ClearSelection();
