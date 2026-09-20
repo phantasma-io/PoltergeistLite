@@ -118,6 +118,14 @@ namespace Poltergeist
 
             Log.Write($"[NFT] RefreshNft start force={force} symbol={symbol} currentPlatform={CurrentPlatform}");
 
+            // A forced refresh drops the stored NFT descriptions, so the list is read from the chain
+            // again. It leaves the images alone. An image is named by the NFT it belongs to and by
+            // its own address, so the copy on disk stays correct however the list changes, and a
+            // changed address is a different image and is fetched on its own. Dropping them here
+            // made every refresh re-download every image of the token at once, and a public IPFS
+            // gateway answers a burst like that with "429 Too Many Requests", which left the whole
+            // list without pictures. The Clear cache button in the settings is the way to throw
+            // them away on purpose.
             if (force)
             {
                 if (normalizedSymbol == "TTRS")
@@ -126,8 +134,6 @@ namespace Poltergeist
                     GameStore.Clear();
                 else
                     Cache.ClearDataNode("tokens-" + symbol.ToLowerInvariant(), Cache.FileType.JSON, cacheAddress);
-
-                NftImages.Clear(symbol);
             }
 
             // NFTs exist only on Phantasma. The old loop over the platforms of the account skipped
@@ -591,6 +597,58 @@ namespace Poltergeist
             {
                 return _nfts.TryGetValue(key, out var nfts) ? nfts : null;
             }
+        }
+
+        /// <summary>
+        /// Drops instances the account no longer owns from the list held in memory, and tells the
+        /// screens to redraw. Returns the number of instances that were there.
+        /// </summary>
+        /// <remarks>
+        /// It is called right after a transfer or a burn is confirmed. The chain has settled the
+        /// transaction by then, but the index the wallet reads the list from lags behind it, so a
+        /// list read again at that moment still carries what was just sent. Waiting for the index
+        /// would leave the user looking at items they no longer own, which is what the Refresh
+        /// button was being pressed for.
+        /// The next full read of the list is still the authority. This only removes what the wallet
+        /// itself just sent away.
+        /// </remarks>
+        public int ForgetNfts(string symbol, IEnumerable<string> ids)
+        {
+            var normalizedSymbol = NormalizeNftSymbol(symbol);
+            var gone = ids?.Where(x => !string.IsNullOrEmpty(x)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(normalizedSymbol) || gone == null || gone.Count == 0)
+            {
+                return 0;
+            }
+
+            var key = (CurrentPlatform, normalizedSymbol);
+            var removed = 0;
+            lock (_nftCacheLock)
+            {
+                if (_nfts.TryGetValue(key, out var nfts) && nfts != null)
+                {
+                    removed = nfts.RemoveAll(x => x != null && gone.Contains(x.Id));
+                }
+
+                if (_roms.TryGetValue(key, out var roms) && roms != null)
+                {
+                    foreach (var id in gone)
+                    {
+                        roms.Remove(id);
+                    }
+                }
+            }
+
+            if (removed > 0)
+            {
+                // The stored copy would put them back on the next start, before the first read of
+                // the list finishes.
+                Cache.ClearDataNode("tokens-" + normalizedSymbol.ToLowerInvariant(), Cache.FileType.JSON, CurrentState?.address);
+                Log.Write($"[NFT] {normalizedSymbol}: {removed} instance(s) removed from the list after they were sent");
+                NftsUpdated?.Invoke(CurrentPlatform, normalizedSymbol);
+            }
+
+            return removed;
         }
 
         public TokenDataResult GetNft(string symbol, string id)
