@@ -284,38 +284,15 @@ namespace Poltergeist.Wallet
 
             try
             {
-                var tokenCarbonId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform);
+                if (!_nftBuilder.TryResolveInstances(symbol, ids, accountManager, out var tokenCarbonId, out var instanceIds, out var resolveError))
+                {
+                    return WalletTransactionDraftResult.Fail(resolveError);
+                }
+
                 var owner = new Bytes32(source.GetPublicKey());
 
-                if (ids.Count == 1)
+                if (instanceIds.Length == 1)
                 {
-                    var tokenData = accountManager.GetNft(symbol, ids[0]);
-                    if (string.IsNullOrWhiteSpace(tokenData?.carbonNftAddress))
-                    {
-                        var errorMessage = MissingCarbonAddressError;
-                        Log.WriteWarning($"[Burn] Scriptless NFT burn blocked for {symbol}: {errorMessage} id={ids[0]}, carbonNftAddress={tokenData?.carbonNftAddress ?? "null"}.");
-                        return WalletTransactionDraftResult.Fail(errorMessage);
-                    }
-
-                    ulong nftTokenCarbonId;
-                    ulong instanceId;
-                    try
-                    {
-                        TokenHelperExtensions.UnpackNftAddress(tokenData.carbonNftAddress, out nftTokenCarbonId, out instanceId);
-                    }
-                    catch (Exception)
-                    {
-                        var errorMessage = InvalidCarbonAddressError;
-                        Log.WriteWarning($"[Burn] Scriptless NFT burn blocked for {symbol}: {errorMessage} id={ids[0]}, carbonNftAddress={tokenData.carbonNftAddress}.");
-                        return WalletTransactionDraftResult.Fail(errorMessage);
-                    }
-
-                    if (nftTokenCarbonId != tokenCarbonId)
-                    {
-                        Log.WriteWarning($"[Burn] Scriptless NFT burn token id mismatch for {symbol}: tokens list={tokenCarbonId}, nft data={nftTokenCarbonId}, id={ids[0]}. Using NFT data value.");
-                        tokenCarbonId = nftTokenCarbonId;
-                    }
-
                     var tx = new TxMsg
                     {
                         type = TxTypes.BurnNonFungible,
@@ -324,7 +301,7 @@ namespace Poltergeist.Wallet
                         msg = new TxMsgBurnNonFungible
                         {
                             tokenId = tokenCarbonId,
-                            instanceId = instanceId
+                            instanceId = instanceIds[0]
                         }
                     };
 
@@ -338,50 +315,6 @@ namespace Poltergeist.Wallet
                     var description = $"Burn {ids.Count} {symbol} NFTs";
                     var plan = WalletTransactionDraft.ForCarbon(description, tx, DomainSettings.RootChainName, fee);
                     return WalletTransactionDraftResult.CreateSuccess(plan);
-                }
-
-                var instanceIds = new ulong[ids.Count];
-                ulong? selectedTokenCarbonId = null;
-                for (var i = 0; i < ids.Count; i++)
-                {
-                    var tokenData = accountManager.GetNft(symbol, ids[i]);
-                    if (string.IsNullOrWhiteSpace(tokenData?.carbonNftAddress))
-                    {
-                        var errorMessage = MissingCarbonAddressError;
-                        Log.WriteWarning($"[Burn] Scriptless NFT burn blocked for {symbol}: {errorMessage} id={ids[i]} (index {i}), carbonNftAddress={tokenData?.carbonNftAddress ?? "null"}.");
-                        return WalletTransactionDraftResult.Fail(errorMessage);
-                    }
-
-                    ulong nftTokenCarbonId;
-                    ulong instanceId;
-                    try
-                    {
-                        TokenHelperExtensions.UnpackNftAddress(tokenData.carbonNftAddress, out nftTokenCarbonId, out instanceId);
-                    }
-                    catch (Exception)
-                    {
-                        var errorMessage = InvalidCarbonAddressError;
-                        Log.WriteWarning($"[Burn] Scriptless NFT burn blocked for {symbol}: {errorMessage} id={ids[i]} (index {i}), carbonNftAddress={tokenData.carbonNftAddress}.");
-                        return WalletTransactionDraftResult.Fail(errorMessage);
-                    }
-
-                    if (selectedTokenCarbonId == null)
-                    {
-                        selectedTokenCarbonId = nftTokenCarbonId;
-                    }
-                    else if (selectedTokenCarbonId.Value != nftTokenCarbonId)
-                    {
-                        Log.WriteWarning($"[Burn] Scriptless NFT burn blocked for {symbol}: multiple carbon token ids selected ({selectedTokenCarbonId.Value} vs {nftTokenCarbonId}) at index {i}.");
-                        return WalletTransactionDraftResult.Fail("Selected NFTs belong to different Carbon token ids. Please burn them separately.");
-                    }
-
-                    instanceIds[i] = instanceId;
-                }
-
-                if (selectedTokenCarbonId.HasValue && selectedTokenCarbonId.Value != tokenCarbonId)
-                {
-                    Log.WriteWarning($"[Burn] Scriptless NFT burn token id mismatch for {symbol}: tokens list={tokenCarbonId}, nft data={selectedTokenCarbonId.Value}. Using NFT data value.");
-                    tokenCarbonId = selectedTokenCarbonId.Value;
                 }
 
                 var calls = new TxMsgCall[instanceIds.Length];
@@ -434,8 +367,6 @@ namespace Poltergeist.Wallet
             return argsStream.ToArray();
         }
 
-        private const string MissingCarbonAddressError = "NFT data is missing the Carbon address. Refresh the NFT list and try again.";
-        private const string InvalidCarbonAddressError = "NFT Carbon address is invalid. Refresh the NFT list and try again.";
 
 
     }

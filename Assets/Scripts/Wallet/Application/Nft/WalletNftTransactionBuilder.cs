@@ -4,6 +4,8 @@ using System.Linq;
 using System.Numerics;
 using System.Text;
 using PhantasmaPhoenix.Cryptography;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain.Modules;
+using PhantasmaPhoenix.Unity.Core.Logging;
 using PhantasmaPhoenix.VM;
 using Poltergeist;
 
@@ -20,6 +22,9 @@ namespace Poltergeist.Wallet
         // script, in work units and in event bytes. A script without a limit would outgrow the fee
         // estimate made for it.
         private const int ChunkSize = 100;
+
+        internal const string MissingCarbonAddressError = "NFT data is missing the Carbon address. Refresh the NFT list and try again.";
+        internal const string InvalidCarbonAddressError = "NFT Carbon address is invalid. Refresh the NFT list and try again.";
 
         public byte[] BuildBurnScript(string symbol, IEnumerable<string> nftIds, Address source, BigInteger gasPrice, BigInteger gasLimit)
         {
@@ -53,6 +58,81 @@ namespace Poltergeist.Wallet
             }
 
             return Chunk(ids, ChunkSize).Cast<IReadOnlyList<string>>().ToList();
+        }
+
+        /// <summary>
+        /// Reads the Carbon token id and the instance ids of the selected NFTs. Returns false and a
+        /// message for the user when one of them cannot be addressed.
+        /// </summary>
+        /// <remarks>
+        /// A native message names an NFT by the token id and the instance id, which the wallet
+        /// keeps packed in one address per item. A script names it by the long id instead, so this
+        /// is only needed by the paths that build a message.
+        /// The id read from the item itself wins over the one from the token list. They differ
+        /// while the token list is stale, and the item is the one the chain will look up.
+        /// </remarks>
+        public bool TryResolveInstances(string symbol, IReadOnlyList<string> nftIds, AccountManager accountManager,
+            out ulong tokenCarbonId, out ulong[] instanceIds, out string error)
+        {
+            tokenCarbonId = 0;
+            instanceIds = Array.Empty<ulong>();
+            error = null;
+
+            if (accountManager == null || nftIds == null || nftIds.Count == 0)
+            {
+                error = "No NFTs selected.";
+                return false;
+            }
+
+            tokenCarbonId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform);
+            var resolved = new ulong[nftIds.Count];
+            ulong? fromItems = null;
+
+            for (var i = 0; i < nftIds.Count; i++)
+            {
+                var tokenData = accountManager.GetNft(symbol, nftIds[i]);
+                if (string.IsNullOrWhiteSpace(tokenData?.carbonNftAddress))
+                {
+                    Log.WriteWarning($"[NFT] {symbol}: item {nftIds[i]} carries no Carbon address, so it cannot be put into a message.");
+                    error = MissingCarbonAddressError;
+                    return false;
+                }
+
+                ulong itemTokenId;
+                ulong instanceId;
+                try
+                {
+                    TokenHelperExtensions.UnpackNftAddress(tokenData.carbonNftAddress, out itemTokenId, out instanceId);
+                }
+                catch (Exception)
+                {
+                    Log.WriteWarning($"[NFT] {symbol}: the Carbon address of item {nftIds[i]} cannot be read.");
+                    error = InvalidCarbonAddressError;
+                    return false;
+                }
+
+                if (fromItems == null)
+                {
+                    fromItems = itemTokenId;
+                }
+                else if (fromItems.Value != itemTokenId)
+                {
+                    Log.WriteWarning($"[NFT] {symbol}: the selection mixes Carbon token ids {fromItems.Value} and {itemTokenId}.");
+                    error = "Selected NFTs belong to different Carbon token ids. Please handle them separately.";
+                    return false;
+                }
+
+                resolved[i] = instanceId;
+            }
+
+            if (fromItems.HasValue && fromItems.Value != tokenCarbonId)
+            {
+                Log.WriteWarning($"[NFT] {symbol}: token list says Carbon token id {tokenCarbonId}, the items say {fromItems.Value}. Using the one from the items.");
+                tokenCarbonId = fromItems.Value;
+            }
+
+            instanceIds = resolved;
+            return true;
         }
 
         public byte[] BuildTransferScript(string symbol, Address source, Address destination, IReadOnlyList<string> nftIds, BigInteger gasPrice, BigInteger gasLimit)
