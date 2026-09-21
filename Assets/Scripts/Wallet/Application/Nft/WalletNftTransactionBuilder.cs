@@ -151,11 +151,17 @@ namespace Poltergeist.Wallet
 
         public string BuildTransferDescription(string symbol, Address destination, IEnumerable<string> nftIds)
         {
+            var ids = nftIds as IReadOnlyList<string> ?? nftIds?.ToList() ?? (IReadOnlyList<string>)Array.Empty<string>();
             var descBuilder = new StringBuilder();
-            descBuilder.AppendLine($"Transfer {symbol} NFTs");
 
-            foreach (var nftId in nftIds)
+            // A selection of many NFTs used to print one line per item, so 78 items filled the
+            // confirmation dialog with 80 lines. An abbreviated id gives the user nothing he can
+            // check against, and the count does. The burn path next to this one already names the
+            // count alone. One NFT keeps the detailed line, because there the id and the mint are
+            // worth reading.
+            if (ids.Count == 1)
             {
+                var nftId = ids[0];
                 var nftDescription = string.Empty;
                 if (string.Equals(symbol, "TTRS", StringComparison.OrdinalIgnoreCase))
                 {
@@ -172,9 +178,14 @@ namespace Poltergeist.Wallet
                     }
                 }
 
+                descBuilder.AppendLine($"Transfer {symbol} NFTs");
                 // AbbreviateMiddle returns a short id unchanged. The two calls to Substring that
                 // used to be here threw on any id shorter than 10 characters.
                 descBuilder.AppendLine($"#{WalletTextFormatter.AbbreviateMiddle(nftId, 5, 5)}{nftDescription}");
+            }
+            else
+            {
+                descBuilder.AppendLine($"Transfer {ids.Count} {symbol} NFTs");
             }
 
             descBuilder.Append($"to {destination}.");
