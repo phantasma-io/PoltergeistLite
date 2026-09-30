@@ -121,15 +121,20 @@ namespace Poltergeist.Wallet
                        $"It has to offer {WalletAmountFormatter.Format(requiredFuel, decimals, precision)} and the wallet holds {WalletAmountFormatter.Format(availableFuel, decimals, precision)}.";
             }
 
-            // The chain takes the storage deposit from the SOUL balance when the transaction
-            // creates rows that are paid for. Without that amount the transaction aborts while it
-            // runs, and it still pays the gas.
-            BigInteger requiredDeposit = estimate.ExpectedEscrowAtoms;
+            // The chain takes the storage deposit from the liquid SOUL balance. It takes the whole
+            // ceiling of a Carbon transaction before the transaction runs, and the net deposit of a
+            // script when the script settles. RequiredDepositAtoms is the amount for the kind of
+            // transaction at hand. The expected deposit alone is lower than the ceiling whenever a
+            // transaction creates fewer rows than the planner allowed for.
+            BigInteger requiredDeposit = estimate.RequiredDepositAtoms;
             if (requiredDeposit > 0 && availableDeposit < requiredDeposit)
             {
                 var soulDecimals = tokenDecimals(DomainSettings.StakingTokenSymbol);
-                return $"Not enough {DomainSettings.StakingTokenSymbol} for the refundable storage deposit of this transaction.\n" +
-                       $"It needs up to {WalletAmountFormatter.Format(requiredDeposit, soulDecimals, precision)} and the wallet holds {WalletAmountFormatter.Format(availableDeposit, soulDecimals, precision)}.";
+                // The ceiling of a Carbon transaction is exactly what the chain takes. Only a
+                // script priced without the node's dry run gives a bound here.
+                var qualifier = estimate.DeclaresStorageCeiling || estimate.IsExact ? string.Empty : "up to ";
+                return $"Not enough {DomainSettings.StakingTokenSymbol} for the storage deposit of this transaction.\n" +
+                       $"It needs {qualifier}{WalletAmountFormatter.Format(requiredDeposit, soulDecimals, precision)} and the wallet holds {WalletAmountFormatter.Format(availableDeposit, soulDecimals, precision)}.";
             }
 
             return null;

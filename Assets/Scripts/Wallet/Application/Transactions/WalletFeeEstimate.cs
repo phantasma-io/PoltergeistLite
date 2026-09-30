@@ -56,6 +56,30 @@ namespace Poltergeist.Wallet
         public ulong ExpectedRefundAtoms { get; }
 
         /// <summary>
+        /// True for a Carbon transaction, which carries <see cref="MaxData"/>. False for a VM
+        /// script, which declares no storage ceiling.
+        /// </summary>
+        /// <remarks>
+        /// The two pay the storage deposit at different moments. The chain takes the whole ceiling
+        /// of a Carbon transaction before it runs, and returns what the settlement does not use.
+        /// It takes nothing from a script in advance, and charges the net deposit when the script
+        /// settles.
+        /// </remarks>
+        public bool DeclaresStorageCeiling { get; }
+
+        /// <summary>
+        /// The SOUL the payer has to hold for the storage deposit, in data-token atoms. Without it
+        /// the node refuses the transaction.
+        /// </summary>
+        /// <remarks>
+        /// For a Carbon transaction it is <see cref="MaxData"/>, even when the expected deposit is
+        /// lower, because the chain takes the whole ceiling first. For a script it is the expected
+        /// deposit minus the expected refund, because the chain nets the two when the script
+        /// settles.
+        /// </remarks>
+        public ulong RequiredDepositAtoms { get; }
+
+        /// <summary>
         /// True when the expected numbers say what the chain will settle. False when they are an
         /// upper bound and the real cost can come out below them. The screen writes "up to" in
         /// front of a bound.
@@ -78,8 +102,11 @@ namespace Poltergeist.Wallet
         /// </summary>
         public string AbortReason { get; }
 
+        // requiredDepositAtoms is passed only by Aggregate. Every other estimate works it out from
+        // its own numbers.
         private WalletFeeEstimate(ulong maxGas, ulong maxData, ulong expectedGasBill,
-            ulong expectedEscrowAtoms, ulong expectedRefundAtoms, bool isExact, string abortReason)
+            ulong expectedEscrowAtoms, ulong expectedRefundAtoms, bool isExact, string abortReason,
+            bool declaresStorageCeiling, ulong? requiredDepositAtoms = null)
         {
             MaxGas = maxGas;
             MaxData = maxData;
@@ -88,6 +115,22 @@ namespace Poltergeist.Wallet
             ExpectedRefundAtoms = expectedRefundAtoms;
             IsExact = isExact;
             AbortReason = abortReason;
+            DeclaresStorageCeiling = declaresStorageCeiling;
+            RequiredDepositAtoms = requiredDepositAtoms
+                ?? DepositTheChainTakes(declaresStorageCeiling, maxData, expectedEscrowAtoms, expectedRefundAtoms);
+        }
+
+        /// <summary>Returns the value of <see cref="RequiredDepositAtoms"/> for one transaction.</summary>
+        private static ulong DepositTheChainTakes(bool declaresStorageCeiling, ulong maxData, ulong escrowAtoms, ulong refundAtoms)
+        {
+            // The chain reads a ceiling of ulong.MaxValue as no limit at all. It then takes nothing
+            // in advance, the same as for a script.
+            if (declaresStorageCeiling && maxData != ulong.MaxValue)
+            {
+                return maxData;
+            }
+
+            return escrowAtoms > refundAtoms ? escrowAtoms - refundAtoms : 0;
         }
 
         /// <summary>Returns the estimate an SDK fee plan gives, before any Tier-2 refinement.</summary>
@@ -104,7 +147,7 @@ namespace Poltergeist.Wallet
             }
 
             return new WalletFeeEstimate(plan.MaxGas, plan.MaxData, plan.ExpectedGasBill, plan.MaxData, 0,
-                isExact: plan.Exact, abortReason: null);
+                isExact: plan.Exact, abortReason: null, declaresStorageCeiling: true);
         }
 
         /// <summary>Returns the estimate of a VM script.</summary>
@@ -115,13 +158,15 @@ namespace Poltergeist.Wallet
         /// </remarks>
         public static WalletFeeEstimate FromScriptBudget(ulong maxGas, ulong maxData, ulong expectedGasBill)
         {
-            return new WalletFeeEstimate(maxGas, maxData, expectedGasBill, maxData, 0, isExact: false, abortReason: null);
+            return new WalletFeeEstimate(maxGas, maxData, expectedGasBill, maxData, 0, isExact: false, abortReason: null,
+                declaresStorageCeiling: false);
         }
 
         /// <summary>Returns the same ceilings with the exact numbers of a Tier-2 dry-run.</summary>
         public WalletFeeEstimate WithExact(ulong gasBill, ulong escrowAtoms, ulong refundAtoms)
         {
-            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, escrowAtoms, refundAtoms, isExact: true, abortReason: null);
+            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, escrowAtoms, refundAtoms, isExact: true, abortReason: null,
+                DeclaresStorageCeiling);
         }
 
         /// <summary>
@@ -131,7 +176,8 @@ namespace Poltergeist.Wallet
         /// </summary>
         public WalletFeeEstimate WithExpectedBill(ulong gasBill)
         {
-            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false, abortReason: AbortReason);
+            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false, abortReason: AbortReason,
+                DeclaresStorageCeiling);
         }
 
         /// <summary>
@@ -156,7 +202,7 @@ namespace Poltergeist.Wallet
             }
 
             return new WalletFeeEstimate(MaxGas, MaxData, refined.ExpectedGasBill,
-                refined.ExpectedEscrowAtoms, refined.ExpectedRefundAtoms, refined.IsExact, refined.AbortReason);
+                refined.ExpectedEscrowAtoms, refined.ExpectedRefundAtoms, refined.IsExact, refined.AbortReason, DeclaresStorageCeiling);
         }
 
         /// <summary>
@@ -177,7 +223,7 @@ namespace Poltergeist.Wallet
             }
 
             return new WalletFeeEstimate(Raise(MaxGas, percent), Raise(MaxData, percent), ExpectedGasBill,
-                ExpectedEscrowAtoms, ExpectedRefundAtoms, IsExact, AbortReason);
+                ExpectedEscrowAtoms, ExpectedRefundAtoms, IsExact, AbortReason, DeclaresStorageCeiling);
         }
 
         // Adds the percentage. The arithmetic runs wide, because a ceiling near the top of its
@@ -193,20 +239,33 @@ namespace Poltergeist.Wallet
         public WalletFeeEstimate WithAbort(string reason)
         {
             return new WalletFeeEstimate(MaxGas, MaxData, ExpectedGasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false,
-                abortReason: string.IsNullOrEmpty(reason) ? "The transaction would fail on-chain." : reason);
+                abortReason: string.IsNullOrEmpty(reason) ? "The transaction would fail on-chain." : reason,
+                DeclaresStorageCeiling);
         }
 
         /// <summary>
-        /// Returns the estimate of a transaction built by a dapp, whose real cost the wallet
+        /// Returns the estimate of a Carbon transaction built by a dapp, whose real cost the wallet
         /// cannot work out on its own. The ceilings the transaction declares become the quote, and
         /// it is shown with "up to" in front.
-        /// Every transaction carries those ceilings. A script has to contain an AllowGas call, and
-        /// a Carbon TxMsg has to carry maxGas and maxData. This bound therefore always exists. A
-        /// Tier-2 dry-run turns it into exact numbers where the node serves one.
+        /// A Carbon TxMsg has to carry maxGas and maxData, so this bound always exists. A Tier-2
+        /// dry-run turns it into exact numbers where the node serves one.
         /// </summary>
         public static WalletFeeEstimate FromDeclaredCeilings(ulong maxGas, ulong maxData)
         {
-            return new WalletFeeEstimate(maxGas, maxData, maxGas, maxData, 0, isExact: false, abortReason: null);
+            return new WalletFeeEstimate(maxGas, maxData, maxGas, maxData, 0, isExact: false, abortReason: null,
+                declaresStorageCeiling: true);
+        }
+
+        /// <summary>
+        /// Returns the estimate of a VM script built by a dapp. The gas ceiling of its AllowGas
+        /// call becomes the quote, shown with "up to" in front.
+        /// A script declares no storage ceiling, because the node converts it with maxData left
+        /// unlimited. Its storage deposit stays unknown until a Tier-2 dry-run gives it.
+        /// </summary>
+        public static WalletFeeEstimate FromDeclaredScriptCeiling(ulong maxGas)
+        {
+            return new WalletFeeEstimate(maxGas, 0, maxGas, 0, 0, isExact: false, abortReason: null,
+                declaresStorageCeiling: false);
         }
 
         /// <summary>
@@ -221,8 +280,9 @@ namespace Poltergeist.Wallet
                 throw new ArgumentException("At least one estimate is required.", nameof(parts));
             }
 
-            ulong maxGas = 0, maxData = 0, bill = 0, escrow = 0, refund = 0;
+            ulong maxGas = 0, maxData = 0, bill = 0, escrow = 0, refund = 0, requiredDeposit = 0;
             var exact = true;
+            var declaresStorageCeiling = true;
             string abortReason = null;
             foreach (var part in parts)
             {
@@ -231,11 +291,18 @@ namespace Poltergeist.Wallet
                 bill += part.ExpectedGasBill;
                 escrow += part.ExpectedEscrowAtoms;
                 refund += part.ExpectedRefundAtoms;
+                requiredDeposit += part.RequiredDepositAtoms;
                 exact &= part.IsExact;
+                declaresStorageCeiling &= part.DeclaresStorageCeiling;
                 abortReason ??= part.AbortReason;
             }
 
-            return new WalletFeeEstimate(maxGas, maxData, bill, escrow, refund, exact, abortReason);
+            // Each transaction of a split draft pays its own deposit when it settles. The first
+            // part of a transfer can create the recipient's balance row, and the last part can
+            // delete the sender's. The net of the sums would then hide what the first part needs.
+            // So the whole needs the sum of what the parts need.
+            return new WalletFeeEstimate(maxGas, maxData, bill, escrow, refund, exact, abortReason,
+                declaresStorageCeiling, requiredDeposit);
         }
 
         /// <summary>

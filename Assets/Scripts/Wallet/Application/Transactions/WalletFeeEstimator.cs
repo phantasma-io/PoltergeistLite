@@ -681,7 +681,7 @@ namespace Poltergeist.Wallet
 
             // A script transaction sets no storage ceiling of its own, because the node converts
             // it with maxData left unlimited. The declared bound therefore covers gas alone.
-            var quote = WalletFeeEstimate.FromDeclaredCeilings(declaredMaxGas, 0);
+            var quote = WalletFeeEstimate.FromDeclaredScriptCeiling(declaredMaxGas);
             if (gasFromPublicKey == null)
             {
                 return quote;
