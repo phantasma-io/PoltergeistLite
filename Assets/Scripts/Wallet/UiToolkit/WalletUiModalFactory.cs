@@ -43,7 +43,7 @@ namespace Poltergeist.UiToolkit
             applyDefaultFont?.Invoke(title);
             window.Add(title);
 
-            caption = new Label(string.Empty)
+            var captionText = new WalletUiFullHeightLabel(string.Empty)
             {
                 style =
                 {
@@ -54,17 +54,12 @@ namespace Poltergeist.UiToolkit
                     marginBottom = 10
                 }
             };
-            applyDefaultFont?.Invoke(caption);
+            applyDefaultFont?.Invoke(captionText);
+            caption = captionText;
 
             // The caption scrolls. Everything below it, which is the input and the buttons, keeps
-            // its place. See the note on the body of the send panel for why the flex values of the
-            // helper are changed here.
-            var captionScroll = WalletUiCommon.CreateScrollView();
-            captionScroll.style.flexGrow = 0;
-            captionScroll.style.flexBasis = StyleKeyword.Auto;
-            captionScroll.style.flexShrink = 1;
-            captionScroll.Add(caption);
-            window.Add(captionScroll);
+            // its place.
+            window.Add(WalletUiCommon.CreateTextScrollView(captionText));
 
             input = new TextField
             {

@@ -1425,6 +1425,74 @@ namespace Poltergeist.UiToolkit
             return scroll;
         }
 
+        // Height of the fades at the edges of a scrolled dialog text. About three lines of text.
+        private const float TextScrollFadeHeight = 48f;
+
+        /// <summary>
+        /// Returns a ScrollView that holds the long text of a dialog. It is as tall as the text
+        /// until the dialog reaches its height cap. Then it scrolls by touch and by the mouse
+        /// wheel, like the wallet list on the main screen, and it draws no scrollbar. A fade at
+        /// the top or the bottom edge shows that more text lies in that direction.
+        /// The text must be a WalletUiFullHeightLabel. A plain label is cut to the height of the
+        /// ScrollView, and then nothing scrolls.
+        /// </summary>
+        internal static ScrollView CreateTextScrollView(WalletUiFullHeightLabel text)
+        {
+            var scroll = CreateScrollView();
+            // CreateScrollView is written for a list that fills a screen of its own: it starts at
+            // a base size of zero and grows into the space it is given. A dialog is only as tall
+            // as its content, so this body starts at its natural height instead, and shrinks only
+            // when the dialog reaches its height cap.
+            scroll.style.flexGrow = 0;
+            scroll.style.flexBasis = StyleKeyword.Auto;
+            scroll.style.flexShrink = 1;
+            scroll.Add(text);
+
+            // With no scrollbar, a fade over the edge where the text goes on is the sign that the
+            // text scrolls. A fade is shown only when text is hidden past its edge. A text that
+            // fits shows no fade, and the bottom fade disappears at the end of the text.
+            var topFade = CreateTextScrollFade(WalletUiTheme.GetPanelTopFadeTexture());
+            topFade.style.top = 0;
+            var bottomFade = CreateTextScrollFade(WalletUiTheme.GetPanelBottomFadeTexture());
+            bottomFade.style.bottom = 0;
+            // hierarchy.Add puts the fades over the viewport. ScrollView.Add would put them into
+            // the content, and they would scroll away with the text.
+            scroll.hierarchy.Add(topFade);
+            scroll.hierarchy.Add(bottomFade);
+
+            void UpdateFades()
+            {
+                var hiddenHeight = scroll.contentContainer.layout.height - scroll.contentViewport.layout.height;
+                var offset = scroll.scrollOffset.y;
+                // Half a pixel keeps a rounding remainder from showing a fade.
+                topFade.style.display = offset > 0.5f ? DisplayStyle.Flex : DisplayStyle.None;
+                bottomFade.style.display = hiddenHeight - offset > 0.5f ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            scroll.verticalScroller.valueChanged += _ => UpdateFades();
+            scroll.contentViewport.RegisterCallback<GeometryChangedEvent>(_ => UpdateFades());
+            scroll.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => UpdateFades());
+            return scroll;
+        }
+
+        private static VisualElement CreateTextScrollFade(Texture2D texture)
+        {
+            return new VisualElement
+            {
+                // The fade only covers the text. Touches and the wheel go through it to the text.
+                pickingMode = PickingMode.Ignore,
+                style =
+                {
+                    position = Position.Absolute,
+                    left = 0,
+                    right = 0,
+                    height = TextScrollFadeHeight,
+                    backgroundImage = new StyleBackground(texture),
+                    display = DisplayStyle.None
+                }
+            };
+        }
+
         /// <summary>
         /// TEMPORARY diagnostic for the lost click. Sometimes the user clicks and the wallet never
         /// acts on it. Remove this once the cause is known.

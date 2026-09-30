@@ -23,7 +23,7 @@ namespace Poltergeist.UiToolkit
         private readonly Action<string> setStatus;
 
         private VisualElement sendProgressPanel;
-        private Label sendProgressLabel;
+        private WalletUiFullHeightLabel sendProgressLabel;
         private VisualElement confirmationPanel;
         private Label confirmationLabel;
 
@@ -142,7 +142,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(title);
             panel.Add(title);
 
-            sendProgressLabel = new Label(string.Empty)
+            sendProgressLabel = new WalletUiFullHeightLabel(string.Empty)
             {
                 style =
                 {
@@ -157,16 +157,7 @@ namespace Poltergeist.UiToolkit
 
             // The text sits in a scroll view, so the title and the buttons keep their place
             // whatever the description says.
-            // CreateScrollView is written for a list that fills a screen of its own: it starts at
-            // a base size of zero and grows into the space it is given. This panel is only as tall
-            // as its content, so the body has to start at its natural height instead, and shrink
-            // only once the panel reaches the cap above.
-            var body = WalletUiCommon.CreateScrollView();
-            body.style.flexGrow = 0;
-            body.style.flexBasis = StyleKeyword.Auto;
-            body.style.flexShrink = 1;
-            body.Add(sendProgressLabel);
-            panel.Add(body);
+            panel.Add(WalletUiCommon.CreateTextScrollView(sendProgressLabel));
 
             var buttons = new VisualElement
             {

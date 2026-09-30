@@ -12,6 +12,8 @@ namespace Poltergeist.UiToolkit
         private static Texture2D cachedScreenGradient;
         private static Texture2D cachedPanelGradient;
         private static Texture2D cachedCardGradient;
+        private static Texture2D cachedPanelTopFade;
+        private static Texture2D cachedPanelBottomFade;
 
         // Unity 6000.4 removed the built-in "Arial.ttf"; "LegacyRuntime.ttf" is its official
         // replacement name. Requesting Arial throws ArgumentException and aborts the whole
@@ -35,6 +37,9 @@ namespace Poltergeist.UiToolkit
         public static readonly Color HeaderBackground = Color.clear;
         public static readonly Color HeaderBorder = Color.clear;
         public static readonly Color PanelBackground = Hex("#232b57");
+        // The color at the top edge of a panel. The panel gradient runs from it down to
+        // PanelBackground at the bottom edge (GetPanelGradientTexture).
+        public static readonly Color PanelBackgroundTop = new Color(PanelBackground.r * 0.9f, PanelBackground.g * 0.9f, PanelBackground.b * 0.9f, PanelBackground.a);
         public static readonly Color CardBackground = Hex("#1e2f63");
         public static readonly Color CardBorder = Hex("#2c3f78");
         public static readonly Color Divider = Hex("#304274");
@@ -106,8 +111,9 @@ namespace Poltergeist.UiToolkit
             {
                 name = "WalletUiPanelGradient"
             };
+            // Row 0 of a texture is drawn at the bottom of the element.
             cachedPanelGradient.SetPixel(0, 0, PanelBackground);
-            cachedPanelGradient.SetPixel(0, 1, new Color(PanelBackground.r * 0.9f, PanelBackground.g * 0.9f, PanelBackground.b * 0.9f, PanelBackground.a));
+            cachedPanelGradient.SetPixel(0, 1, PanelBackgroundTop);
             cachedPanelGradient.wrapMode = TextureWrapMode.Clamp;
             cachedPanelGradient.Apply();
             return cachedPanelGradient;
@@ -129,6 +135,55 @@ namespace Poltergeist.UiToolkit
             cachedCardGradient.wrapMode = TextureWrapMode.Clamp;
             cachedCardGradient.Apply();
             return cachedCardGradient;
+        }
+
+        /// <summary>
+        /// Returns the fade for the top edge of a scrolled text on a panel: the top color of the
+        /// panel at its upper edge, transparent at its lower edge.
+        /// </summary>
+        public static Texture2D GetPanelTopFadeTexture()
+        {
+            if (cachedPanelTopFade == null)
+            {
+                cachedPanelTopFade = CreateFadeTexture("WalletUiPanelTopFade", PanelBackgroundTop, opaqueAtTop: true);
+            }
+
+            return cachedPanelTopFade;
+        }
+
+        /// <summary>
+        /// Returns the fade for the bottom edge of a scrolled text on a panel: transparent at its
+        /// upper edge, the bottom color of the panel at its lower edge.
+        /// </summary>
+        public static Texture2D GetPanelBottomFadeTexture()
+        {
+            if (cachedPanelBottomFade == null)
+            {
+                cachedPanelBottomFade = CreateFadeTexture("WalletUiPanelBottomFade", PanelBackground, opaqueAtTop: false);
+            }
+
+            return cachedPanelBottomFade;
+        }
+
+        private static Texture2D CreateFadeTexture(string name, Color color, bool opaqueAtTop)
+        {
+            // Sixteen rows give a ramp with no visible steps at the height a fade is drawn.
+            const int rows = 16;
+            var texture = new Texture2D(1, rows, TextureFormat.RGBA32, false)
+            {
+                name = name
+            };
+            for (var row = 0; row < rows; row++)
+            {
+                // Row 0 of a texture is drawn at the bottom of the element.
+                var fromBottom = row / (rows - 1f);
+                var alpha = opaqueAtTop ? fromBottom : 1f - fromBottom;
+                texture.SetPixel(0, row, new Color(color.r, color.g, color.b, alpha));
+            }
+
+            texture.wrapMode = TextureWrapMode.Clamp;
+            texture.Apply();
+            return texture;
         }
 
         public static Color Hex(string value)
