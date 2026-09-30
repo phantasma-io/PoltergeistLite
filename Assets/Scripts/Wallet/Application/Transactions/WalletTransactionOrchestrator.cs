@@ -209,6 +209,49 @@ namespace Poltergeist.Wallet
             return warning;
         }
 
+        /// <summary>
+        /// Returns the line the confirmation shows for the storage deposit. It names the SOUL the
+        /// transaction leaves with the chain, or the SOUL it brings back. Returns null when that
+        /// amount prints as zero.
+        /// </summary>
+        /// <remarks>
+        /// The chain settles the deposit of a transaction as one amount. It takes the current price
+        /// for every row the transaction creates. It gives back what a row paid when the transaction
+        /// deletes that row. The SOUL balance of the payer moves by the difference, so the line
+        /// shows the difference.
+        /// A transfer of an NFT deletes the row of the sender and creates one for the recipient. A
+        /// row written before gas model v2 gives back its old price, which is tiny next to the
+        /// current one. A row written after it gives back the current price, and then the two
+        /// cancel out.
+        /// The refund goes to whoever deletes a row. After a transfer, the new rows belong to the
+        /// recipient. So the line does not promise the payer his deposit back.
+        /// </remarks>
+        public static string DescribeStorageDeposit(WalletFeeEstimate fee, uint soulDecimals)
+        {
+            if (fee == null)
+            {
+                return null;
+            }
+
+            var net = (BigInteger)fee.ExpectedEscrowAtoms - fee.ExpectedRefundAtoms;
+            var amount = WalletAmountFormatter.Format(BigInteger.Abs(net), soulDecimals);
+            // A net below the shown precision prints as 0. A line that says 0 tells the user
+            // nothing.
+            if (amount == "0")
+            {
+                return null;
+            }
+
+            if (net > 0)
+            {
+                // Without the node's dry run the escrow is an upper bound.
+                var qualifier = fee.IsExact ? string.Empty : "up to ";
+                return $"Storage deposit: {qualifier}{amount} {DomainSettings.StakingTokenSymbol}";
+            }
+
+            return $"Storage deposit returned: {amount} {DomainSettings.StakingTokenSymbol}";
+        }
+
         private static string BuildPreparingCaption(string description, int txCount)
         {
             return txCount > 1
@@ -236,7 +279,8 @@ namespace Poltergeist.Wallet
         // overstate the cost.
         // The estimate was computed against the live gas config while the draft was built.
         // The two parts of the cost are shown separately, because they behave differently. The KCAL
-        // fee is spent. The SOUL storage deposit comes back when the rows it paid for are deleted.
+        // fee is spent. The SOUL storage deposit stays with the rows the transaction writes, see
+        // DescribeStorageDeposit.
         private string AppendEstimatedFeeIfNeeded(AccountManager accountManager, WalletTransactionDraft draft)
         {
             var description = draft.Description;
@@ -258,16 +302,11 @@ namespace Poltergeist.Wallet
                 var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
                 description += $"\nFee: {qualifier}{WalletAmountFormatter.Format(fee.ExpectedGasBillAmount, feeDecimals)} {DomainSettings.FuelTokenSymbol}";
 
-                if (fee.ExpectedEscrowAtoms > 0)
+                var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
+                var depositLine = DescribeStorageDeposit(fee, soulDecimals);
+                if (depositLine != null)
                 {
-                    var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
-                    description += $"\nStorage deposit (refundable): {qualifier}{WalletAmountFormatter.Format(fee.ExpectedEscrowAtoms, soulDecimals)} {DomainSettings.StakingTokenSymbol}";
-                }
-
-                if (fee.ExpectedRefundAtoms > 0)
-                {
-                    var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
-                    description += $"\nStorage deposit returned: {WalletAmountFormatter.Format(fee.ExpectedRefundAtoms, soulDecimals)} {DomainSettings.StakingTokenSymbol}";
+                    description += "\n" + depositLine;
                 }
 
                 // The dry-run verdict travels with the fee, so every screen that shows a
