@@ -17,7 +17,7 @@ namespace Poltergeist.UiToolkit
         private readonly IWalletAuthUi authUi;
         private readonly Action<string> setStatus;
         private readonly Action<bool> setEnabled;
-        private readonly Func<string, int, Task<PromptResult>> showSendProgressAsync;
+        private readonly Func<string, string, int, Task<PromptResult>> showSendProgressAsync;
         private readonly Func<Hash, bool, Task<(Hash hash, TransactionResult txResult, string error)>> showConfirmationAsync;
         private readonly Func<string, Task<bool>> confirmSendAnywayAsync;
         private bool sending;
@@ -27,7 +27,7 @@ namespace Poltergeist.UiToolkit
             IWalletAuthUi authUi,
             Action<string> setStatus,
             Action<bool> setEnabled,
-            Func<string, int, Task<PromptResult>> showSendProgressAsync,
+            Func<string, string, int, Task<PromptResult>> showSendProgressAsync,
             Func<Hash, bool, Task<(Hash hash, TransactionResult txResult, string error)>> showConfirmationAsync,
             Func<string, Task<bool>> confirmSendAnywayAsync)
         {
@@ -45,9 +45,9 @@ namespace Poltergeist.UiToolkit
             return authService.RequestPasswordAsync(description, platform, true, false, authUi, ignoreStoredPassword: false);
         }
 
-        public Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+        public Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
-            return showSendProgressAsync(description, txCount);
+            return showSendProgressAsync(description, feeSummary, txCount);
         }
 
         public Task<bool> ConfirmSendAnywayAsync(string warning)

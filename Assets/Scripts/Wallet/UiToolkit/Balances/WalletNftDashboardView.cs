@@ -2176,9 +2176,9 @@ namespace Poltergeist.UiToolkit.Balances
             }
         }
 
-        private Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+        private Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
-            return transactionDialogs.ShowSendProgressAsync(description, txCount);
+            return transactionDialogs.ShowSendProgressAsync(description, feeSummary, txCount);
         }
 
         private Task<(Hash hash, TransactionResult txResult, string error)> StartConfirmationAsync(Hash hash, bool refreshBalanceAfterConfirmation)

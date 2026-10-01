@@ -1050,10 +1050,10 @@ namespace Poltergeist.UiToolkit.Accounts
                 cancelResult: PromptResult.Failure);
         }
 
-        private Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+        private Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
             return transactionDialogs != null
-                ? transactionDialogs.ShowSendProgressAsync(description, txCount)
+                ? transactionDialogs.ShowSendProgressAsync(description, feeSummary, txCount)
                 : Task.FromResult(PromptResult.Failure);
         }
 

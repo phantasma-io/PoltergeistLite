@@ -186,9 +186,9 @@ namespace Poltergeist.UiToolkit
                 return authService.RequestPasswordAsync(description, platform, true, false, authUi, ignoreStoredPassword: false);
             }
 
-            public Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+            public Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
             {
-                return transactionDialogs.ShowSendProgressAsync(description, txCount);
+                return transactionDialogs.ShowSendProgressAsync(description, feeSummary, txCount);
             }
 
             // The Link flows ask this too, for a dapp's transaction and for a draft the wallet

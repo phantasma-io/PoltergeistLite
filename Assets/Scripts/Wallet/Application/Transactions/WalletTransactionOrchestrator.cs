@@ -17,7 +17,13 @@ namespace Poltergeist.Wallet
     public interface IWalletTransactionUi
     {
         Task<PromptResult> RequestPasswordAsync(string description, PlatformKind platform);
-        Task<PromptResult> ShowSendProgressAsync(string description, int txCount);
+
+        /// <summary>
+        /// Shows the last confirmation before the transaction is sent. The price is shown apart
+        /// from the description, so a long description cannot push it out of sight.
+        /// <paramref name="feeSummary"/> is null when the platform has no price to show.
+        /// </summary>
+        Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount);
 
         /// <summary>
         /// Asks the user whether to send a transaction the chain is expected to reject. Returns
@@ -85,7 +91,10 @@ namespace Poltergeist.Wallet
             }
 
             var scripts = BuildScriptList(draft);
-            var description = AppendEstimatedFeeIfNeeded(accountManager, draft);
+            var (feeSummary, abortWarning) = DescribePrice(accountManager, draft);
+            // The password prompt shows everything in one text: the description, then the price,
+            // then the warning.
+            var description = JoinDescription(draft.Description, feeSummary, abortWarning);
 
             if (!await ConfirmAbortRiskAsync(accountManager, draft))
             {
@@ -105,7 +114,10 @@ namespace Poltergeist.Wallet
             }
 
             var txCount = draft.IsCarbonTransaction ? 1 : scripts.Count;
-            var prepResult = await _ui.ShowSendProgressAsync(BuildPreparingCaption(description, txCount), txCount);
+            // The confirmation shows the price in a block of its own under the text, so a long
+            // description cannot push it out of sight. The warning stays with the text.
+            var confirmationText = JoinDescription(draft.Description, null, abortWarning);
+            var prepResult = await _ui.ShowSendProgressAsync(BuildPreparingCaption(confirmationText, txCount), feeSummary, txCount);
             if (prepResult != PromptResult.Success)
             {
                 return (Hash.Null, null, null); // cancelled
@@ -274,51 +286,75 @@ namespace Poltergeist.Wallet
             return new List<byte[]>();
         }
 
-        // Shows the bill the chain is expected to settle. It does not show the ceiling the
-        // transaction offers. The unused part of an offer is returned, so the ceiling would
-        // overstate the cost.
-        // The estimate was computed against the live gas config while the draft was built.
-        // The two parts of the cost are shown separately, because they behave differently. The KCAL
-        // fee is spent. The SOUL storage deposit stays with the rows the transaction writes, see
-        // DescribeStorageDeposit.
-        private string AppendEstimatedFeeIfNeeded(AccountManager accountManager, WalletTransactionDraft draft)
+        /// <summary>
+        /// Returns the price lines of a transaction: the fee, and the storage deposit when there
+        /// is one. Returns the line that says the fee is unknown when the transaction has no price.
+        /// </summary>
+        /// <remarks>
+        /// The fee is the bill the chain is expected to settle. It is not the ceiling the
+        /// transaction offers. The unused part of an offer is returned, so the ceiling would
+        /// overstate the cost.
+        /// The two parts of the cost are shown separately, because they behave differently. The
+        /// KCAL fee is spent. The SOUL storage deposit stays with the rows the transaction writes,
+        /// see <see cref="DescribeStorageDeposit"/>.
+        /// </remarks>
+        public static string DescribeFeeSummary(WalletFeeEstimate fee, uint feeDecimals, uint soulDecimals)
         {
-            var description = draft.Description;
-
-            if (accountManager.CurrentPlatform == PlatformKind.Phantasma)
+            // Some dapp transactions have no honest number at all. Their script could not be read,
+            // and the dry-run is not available. Say so instead of inventing one.
+            if (fee == null)
             {
-                var fee = draft.Fee;
-                // Some dapp transactions have no honest number at all. Their script could not be
-                // read, and the dry-run is not available. Say so instead of inventing one.
-                if (fee == null)
-                {
-                    return description + "\nFee: unknown (this transaction could not be priced).";
-                }
-
-                // Without the node's dry-run these numbers are Tier-1 bounds. They assume the
-                // largest number of new rows and a budget for the work of a script. "up to" is
-                // therefore the honest way to show them.
-                var qualifier = fee.IsExact ? string.Empty : "up to ";
-                var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-                description += $"\nFee: {qualifier}{WalletAmountFormatter.Format(fee.ExpectedGasBillAmount, feeDecimals)} {DomainSettings.FuelTokenSymbol}";
-
-                var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
-                var depositLine = DescribeStorageDeposit(fee, soulDecimals);
-                if (depositLine != null)
-                {
-                    description += "\n" + depositLine;
-                }
-
-                // The dry-run verdict travels with the fee, so every screen that shows a
-                // confirmation shows it, including the one a dapp transaction goes through.
-                var abortWarning = DescribeAbortWarning(fee, feeDecimals);
-                if (abortWarning != null)
-                {
-                    description += "\n\n" + abortWarning;
-                }
+                return "Fee: unknown (this transaction could not be priced).";
             }
 
-            return description;
+            // Without the node's dry-run these numbers are Tier-1 bounds. They assume the largest
+            // number of new rows and a budget for the work of a script. "up to" is therefore the
+            // honest way to show them.
+            var qualifier = fee.IsExact ? string.Empty : "up to ";
+            var summary = $"Fee: {qualifier}{WalletAmountFormatter.Format(fee.ExpectedGasBillAmount, feeDecimals)} {DomainSettings.FuelTokenSymbol}";
+
+            var depositLine = DescribeStorageDeposit(fee, soulDecimals);
+            if (depositLine != null)
+            {
+                summary += "\n" + depositLine;
+            }
+
+            return summary;
+        }
+
+        // Returns the price lines and the abort warning of a draft. Both are null on a platform
+        // other than Phantasma, which has no price to show.
+        private static (string feeSummary, string abortWarning) DescribePrice(AccountManager accountManager, WalletTransactionDraft draft)
+        {
+            if (accountManager.CurrentPlatform != PlatformKind.Phantasma)
+            {
+                return (null, null);
+            }
+
+            // The estimate was computed against the live gas config while the draft was built.
+            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
+            var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
+            // The dry-run verdict travels with the fee, so every screen that shows a confirmation
+            // shows it, including the one a dapp transaction goes through.
+            return (DescribeFeeSummary(draft.Fee, feeDecimals, soulDecimals), DescribeAbortWarning(draft.Fee, feeDecimals));
+        }
+
+        // Joins the description with what the wallet adds to it: the price on the next line, and
+        // the warning after an empty line.
+        private static string JoinDescription(string description, string feeSummary, string abortWarning)
+        {
+            var text = description;
+            if (feeSummary != null)
+            {
+                text += "\n" + feeSummary;
+            }
+
+            if (abortWarning != null)
+            {
+                text += "\n\n" + abortWarning;
+            }
+
+            return text;
         }
 
         private async Task<(Hash hash, TransactionResult txResult, string error)> SendCarbonAsync(AccountManager accountManager, WalletTransactionDraft draft, bool refreshBalanceAfterConfirmation)

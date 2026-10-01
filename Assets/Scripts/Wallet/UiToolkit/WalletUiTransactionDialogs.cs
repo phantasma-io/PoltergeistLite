@@ -24,6 +24,8 @@ namespace Poltergeist.UiToolkit
 
         private VisualElement sendProgressPanel;
         private WalletUiFullHeightLabel sendProgressLabel;
+        private VisualElement sendProgressFeeBlock;
+        private Label sendProgressFeeLabel;
         private VisualElement confirmationPanel;
         private Label confirmationLabel;
 
@@ -57,7 +59,7 @@ namespace Poltergeist.UiToolkit
             this.verificationPanel = verificationPanel;
         }
 
-        public Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+        public Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
             sendProgressTcs = new TaskCompletionSource<PromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (sendProgressLabel != null)
@@ -65,6 +67,13 @@ namespace Poltergeist.UiToolkit
                 sendProgressLabel.text = string.IsNullOrWhiteSpace(description)
                     ? "Preparing transaction..."
                     : description;
+            }
+
+            if (sendProgressFeeLabel != null)
+            {
+                var hasFee = !string.IsNullOrWhiteSpace(feeSummary);
+                sendProgressFeeLabel.text = hasFee ? feeSummary : string.Empty;
+                sendProgressFeeBlock.style.display = hasFee ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
             HideOtherPanels();
@@ -158,6 +167,34 @@ namespace Poltergeist.UiToolkit
             // The text sits in a scroll view, so the title and the buttons keep their place
             // whatever the description says.
             panel.Add(WalletUiCommon.CreateTextScrollView(sendProgressLabel));
+
+            // The price sits under the text, in a block that does not scroll. A long description
+            // then cannot push the price out of sight while the Send button stays visible. The
+            // line on top sets the price apart from the text.
+            sendProgressFeeBlock = new VisualElement
+            {
+                style =
+                {
+                    flexShrink = 0,
+                    borderTopWidth = 1,
+                    borderTopColor = WalletUiTheme.Divider,
+                    paddingTop = 10,
+                    display = DisplayStyle.None
+                }
+            };
+            sendProgressFeeLabel = new Label(string.Empty)
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextPrimary,
+                    fontSize = 15,
+                    unityTextAlign = TextAnchor.MiddleCenter,
+                    whiteSpace = WhiteSpace.Normal
+                }
+            };
+            ApplyDefaultFont(sendProgressFeeLabel);
+            sendProgressFeeBlock.Add(sendProgressFeeLabel);
+            panel.Add(sendProgressFeeBlock);
 
             var buttons = new VisualElement
             {
