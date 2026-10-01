@@ -23,6 +23,7 @@ namespace Poltergeist.UiToolkit
         private readonly Action<string> setStatus;
 
         private VisualElement sendProgressPanel;
+        private Label sendProgressTitle;
         private WalletUiFullHeightLabel sendProgressLabel;
         private VisualElement sendProgressFeeBlock;
         private Label sendProgressFeeLabel;
@@ -62,11 +63,16 @@ namespace Poltergeist.UiToolkit
         public Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
             sendProgressTcs = new TaskCompletionSource<PromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            // The title names the number of transactions. The text below it starts with the
+            // description itself, so the window does not say the same thing twice.
+            if (sendProgressTitle != null)
+            {
+                sendProgressTitle.text = txCount > 1 ? $"Preparing {txCount} transactions" : "Preparing transaction";
+            }
+
             if (sendProgressLabel != null)
             {
-                sendProgressLabel.text = string.IsNullOrWhiteSpace(description)
-                    ? "Preparing transaction..."
-                    : description;
+                sendProgressLabel.text = description ?? string.Empty;
             }
 
             if (sendProgressFeeLabel != null)
@@ -136,7 +142,7 @@ namespace Poltergeist.UiToolkit
             panel.style.overflow = Overflow.Hidden;
             panel.style.display = DisplayStyle.None;
 
-            var title = new Label("Preparing transaction")
+            sendProgressTitle = new Label("Preparing transaction")
             {
                 style =
                 {
@@ -148,8 +154,8 @@ namespace Poltergeist.UiToolkit
                     flexShrink = 0
                 }
             };
-            ApplyDefaultFont(title);
-            panel.Add(title);
+            ApplyDefaultFont(sendProgressTitle);
+            panel.Add(sendProgressTitle);
 
             sendProgressLabel = new WalletUiFullHeightLabel(string.Empty)
             {
@@ -284,7 +290,8 @@ namespace Poltergeist.UiToolkit
         {
             if (confirmationLabel != null)
             {
-                confirmationLabel.text = $"Confirming transaction {WalletTextFormatter.AbbreviateMiddleForDisplay(hash.ToString())}...";
+                // The title already says "Confirming transaction", so the text names the hash alone.
+                confirmationLabel.text = $"Hash: {WalletTextFormatter.AbbreviateMiddleForDisplay(hash.ToString())}";
             }
 
             HideOtherPanels();
@@ -350,7 +357,7 @@ namespace Poltergeist.UiToolkit
         {
             if (confirmationLabel != null)
             {
-                confirmationLabel.text = $"Confirming transaction {WalletTextFormatter.AbbreviateMiddleForDisplay(confirmationHash.ToString())}... ({checkIndex})";
+                confirmationLabel.text = $"Hash: {WalletTextFormatter.AbbreviateMiddleForDisplay(confirmationHash.ToString())} ({checkIndex})";
             }
         }
 

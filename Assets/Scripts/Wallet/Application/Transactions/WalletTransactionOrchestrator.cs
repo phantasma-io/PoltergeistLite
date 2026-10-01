@@ -117,7 +117,7 @@ namespace Poltergeist.Wallet
             // The confirmation shows the price in a block of its own under the text, so a long
             // description cannot push it out of sight. The warning stays with the text.
             var confirmationText = JoinDescription(draft.Description, null, abortWarning);
-            var prepResult = await _ui.ShowSendProgressAsync(BuildPreparingCaption(confirmationText, txCount), feeSummary, txCount);
+            var prepResult = await _ui.ShowSendProgressAsync(confirmationText, feeSummary, txCount);
             if (prepResult != PromptResult.Success)
             {
                 return (Hash.Null, null, null); // cancelled
@@ -262,13 +262,6 @@ namespace Poltergeist.Wallet
             }
 
             return $"Storage deposit returned: {amount} {DomainSettings.StakingTokenSymbol}";
-        }
-
-        private static string BuildPreparingCaption(string description, int txCount)
-        {
-            return txCount > 1
-                ? $"Preparing {txCount} transactions...\n{description}"
-                : $"Preparing transaction...\n{description}";
         }
 
         private List<byte[]> BuildScriptList(WalletTransactionDraft draft)
