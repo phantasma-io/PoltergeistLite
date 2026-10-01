@@ -53,6 +53,15 @@ namespace Poltergeist.Wallet
                 return PromptResult.Success;
             }
 
+            // The master password is remembered for the Master Password mode alone. The mode can
+            // change while the wallet runs, and the password remembered before must not sign
+            // anything after that. It is forgotten here, before any password is tried, whichever
+            // screen changed the mode.
+            if (accountManager.Settings.passwordMode != PasswordMode.Master_Password)
+            {
+                ClearCachedMasterPassword();
+            }
+
             while (true)
             {
                 if (accountManager.Settings.passwordMode == PasswordMode.Master_Password &&
