@@ -66,8 +66,6 @@ namespace Poltergeist
     /// call failed would cost the user something and gain nothing.
     /// <see cref="AccountManager.UpdateAPIs"/> clears the cache whenever the endpoint or the nexus
     /// changes. Prices differ between nexuses, so a snapshot must never cross that line.
-    /// This class also remembers, per endpoint, whether the Tier-2 estimate service answers. A node
-    /// that has no query plane is then tried once per interval instead of once per quote.
     /// </remarks>
     public sealed class WalletGasConfigProvider
     {
@@ -75,9 +73,6 @@ namespace Poltergeist
         // failed while an old snapshot is being served.
         private static readonly TimeSpan RefreshInterval = TimeSpan.FromMinutes(10);
         private static readonly TimeSpan FailedRefreshRetryInterval = TimeSpan.FromMinutes(1);
-
-        // The time the Tier-2 estimate service stays muted after a call to it failed.
-        private static readonly TimeSpan EstimateServiceRetryInterval = TimeSpan.FromMinutes(5);
 
         private readonly Func<PhantasmaAPI> _apiProvider;
 
@@ -95,7 +90,6 @@ namespace Poltergeist
         private Task<WalletGasConfigSnapshot> _pending;
         private WalletGasConfigSnapshot _lastGood;
         private DateTime _nextRefreshAtUtc = DateTime.MinValue;
-        private DateTime _estimateServiceRetryAtUtc = DateTime.MinValue;
 
         public WalletGasConfigProvider(Func<PhantasmaAPI> apiProvider,
             Func<Task<GasConfigResult>> fetchOverride = null,
@@ -121,22 +115,6 @@ namespace Poltergeist
             _pending = null;
             _lastGood = null;
             _nextRefreshAtUtc = DateTime.MinValue;
-            _estimateServiceRetryAtUtc = DateTime.MinValue;
-        }
-
-        /// <summary>
-        /// True when a Tier-2 estimateTransaction call is worth attempting on this endpoint.
-        /// </summary>
-        public bool ShouldTryEstimateService => _utcNow() >= _estimateServiceRetryAtUtc;
-
-        /// <summary>
-        /// Mutes Tier-2 attempts for a while after one failed. Some nodes do not have the service at
-        /// all, because they have no query plane or run an older chain. Trying again on every quote
-        /// would add one useless request to every transaction the user prices.
-        /// </summary>
-        public void ReportEstimateServiceFailure()
-        {
-            _estimateServiceRetryAtUtc = _utcNow() + EstimateServiceRetryInterval;
         }
 
         /// <summary>

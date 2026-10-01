@@ -74,7 +74,7 @@ namespace Poltergeist.Wallet
         private readonly Func<int> _offerMarginPercent;
 
         // A hook for the tests. EditMode tests put a prepared answer here in place of the real
-        // Tier-2 request. They can then run the refine, abort and mute paths without a network.
+        // Tier-2 request. They can then run the refine and abort paths without a network.
         private readonly Func<string, Task<EstimateTransactionResult>> _estimateTransactionOverride;
 
         public WalletFeeEstimator(WalletGasConfigProvider gasConfig,
@@ -398,9 +398,8 @@ namespace Poltergeist.Wallet
         private async Task<WalletFeeEstimate> RefineWithTier2Async(WalletFeeEstimate tier1, TxMsg probe, WalletGasConfigSnapshot snapshot)
         {
             // A chain older than gas model v2 answers this endpoint with an error by design, so
-            // the request is skipped. This asks whether the service exists. It does not change how
-            // a fee is computed.
-            if (snapshot.GasModelVersion < 2 || !_gasConfig.ShouldTryEstimateService)
+            // the request is skipped. It does not change how a fee is computed.
+            if (snapshot.GasModelVersion < 2)
             {
                 return tier1;
             }
@@ -426,11 +425,10 @@ namespace Poltergeist.Wallet
             }
             catch (Exception ex)
             {
-                // A 503 means the node has no query plane, and a 400 means the node is older than
-                // the estimate service. Both stay true for that endpoint, so further attempts are
-                // muted for a while. Otherwise every quote would pay for a request that cannot
-                // succeed. A failure that is only temporary recovers on the same schedule.
-                _gasConfig.ReportEstimateServiceFailure();
+                // The failure belongs to this request alone. The next dry run asks the node again.
+                // A node without the service then costs one failed request per quote, and a
+                // failure that passes by itself never leaves the transactions that follow
+                // unchecked.
                 Log.Write($"Tier-2 estimate unavailable, using Tier-1 numbers: {ex.Message}");
                 return tier1;
             }

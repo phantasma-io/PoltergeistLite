@@ -423,15 +423,12 @@ namespace Phantasma.Tests
             Assert.GreaterOrEqual(Prop<ulong>(estimate, "MaxGas"), MinimumGasBill, "Tier-1 ceilings must survive an abort verdict");
         }
 
-        // A node that does not serve the estimate service must not cost one useless request per
-        // quote. One failure mutes the attempt for the retry interval, and the mute ends when that
-        // interval has passed.
+        // A failed dry run belongs to the transaction it was made for. The next quote asks the
+        // node again, so a failure that passed by itself never leaves the transactions that follow
+        // unchecked.
         [Test]
-        public void Tier2_FailureMutesFurtherProbes()
+        public void Tier2_FailureDoesNotSilenceTheNextQuote()
         {
-            var now = new DateTime(2026, 07, 29, 12, 0, 0, DateTimeKind.Utc);
-            var provider = MakeProvider(() => Task.FromResult(MakeGasConfig()), () => now);
-
             var tier2Calls = 0;
             var tier2 = new Func<string, Task<EstimateTransactionResult>>(_ =>
             {
@@ -439,14 +436,10 @@ namespace Phantasma.Tests
                 return Task.FromException<EstimateTransactionResult>(new Exception("503 estimate service unavailable"));
             });
 
-            var estimator = MakeEstimator(provider, "PGLTEST", tier2);
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", tier2);
             EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
             EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
-            Assert.AreEqual(1, tier2Calls, "the second quote must not re-probe a muted estimate service");
-
-            now = now.AddMinutes(6); // past the 5-minute mute
-            EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
-            Assert.AreEqual(2, tier2Calls, "the probe must resume after the mute elapses");
+            Assert.AreEqual(2, tier2Calls, "the second quote asks the node again after a failed first one");
         }
 
         // The provider has to fetch once and then serve the cached snapshot until it expires. After
