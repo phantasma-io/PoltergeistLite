@@ -147,7 +147,9 @@ namespace Poltergeist.Wallet
 
                         sb.SpendGas(source);
                         return sb.EndScript();
-                    });
+                    },
+                    // A KCAL transfer takes the amount from the balance that also pays the gas.
+                    fuelMoved: symbol == DomainSettings.FuelTokenSymbol ? bigIntAmount : BigInteger.Zero);
 
                 var fuelError = _feeRequirement.DescribeMissingFuel(estimate);
                 if (fuelError != null)

@@ -170,27 +170,22 @@ namespace Poltergeist.Wallet
                 // Each group becomes its own transaction, so each one is priced against its own
                 // size. They do not share a single estimate. The draft then shows the total the
                 // user pays across all of them.
-                var scripts = new List<byte[]>();
-                var fees = new List<WalletFeeEstimate>();
-                foreach (var chunk in _nftBuilder.SplitIds(ids))
-                {
-                    // Each group gets its own budget. Every item transferred adds work units, two
-                    // token events and at most one moved lookup row. One more row is added for a
-                    // balance row the recipient may not have yet. The flat allowance of a script
-                    // therefore has to grow with the size of the group.
-                    var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                // The ceiling of a group comes from the node. What the wallet states itself is the
+                // storage: every item moves one lookup row, and one more row is counted for a
+                // balance row the recipient may not have yet.
+                var groups = await _nftBuilder.PriceInGroupsAsync(ids,
+                    chunk => accountManager.FeeEstimator.BuildScriptWithGasAsync(
                         accountManager.Settings.nexusName,
                         DomainSettings.RootChainName,
                         null,
                         source.GetPublicKey(),
                         (gasPrice, gasLimit) => _nftBuilder.BuildTransferScript(symbol, source, destination, chunk, gasPrice, gasLimit),
-                        parameters: WalletFeeEstimator.ForScriptOperations(chunk.Count, (uint)(chunk.Count + 1)));
+                        parameters: WalletFeeEstimator.ForScriptStorage((uint)(chunk.Count + 1)),
+                        operationCount: chunk.Count),
+                    priced => priced.Estimate.IsRefusedAsTooHeavy);
 
-                    scripts.Add(script);
-                    fees.Add(fee);
-                }
-
-                var totalFee = WalletFeeEstimate.Aggregate(fees);
+                var scripts = groups.Select(group => group.Script).ToList();
+                var totalFee = WalletFeeEstimate.Aggregate(groups.Select(group => group.Estimate).ToList());
 
                 var fuelError = _feeRequirement.DescribeMissingFuel(totalFee);
                 if (fuelError != null)

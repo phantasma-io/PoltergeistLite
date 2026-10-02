@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Text;
+using System.Threading.Tasks;
 using PhantasmaPhoenix.Cryptography;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain.Modules;
 using PhantasmaPhoenix.Unity.Core.Logging;
@@ -20,7 +21,8 @@ namespace Poltergeist.Wallet
         // several transactions, and each one is priced, signed and sent on its own.
         // Transfers and burns share this number. Both grow with every item, in the size of the
         // script, in work units and in event bytes. A script without a limit would outgrow the fee
-        // estimate made for it.
+        // estimate made for it. A group this large can still be more than the node is willing to
+        // price, and PriceInGroupsAsync then halves it.
         private const int ChunkSize = 100;
 
         internal const string MissingCarbonAddressError = "NFT data is missing the Carbon address. Refresh the NFT list and try again.";
@@ -47,9 +49,20 @@ namespace Poltergeist.Wallet
         }
 
         /// <summary>
-        /// Splits an NFT selection into the groups that each become one transaction.
+        /// Prices an NFT selection in groups, each group one transaction. Returns the result of
+        /// <paramref name="priceGroup"/> for every group, in the order of the selection.
         /// </summary>
-        public IReadOnlyList<IReadOnlyList<string>> SplitIds(IEnumerable<string> nftIds)
+        /// <remarks>
+        /// The node refuses to dry-run a script above its work budget, and that budget is a setting
+        /// of the node that no RPC call publishes. The refusal is the only way to learn it. So the
+        /// first group takes the chunk size, and a group whose result <paramref name="tooHeavy"/>
+        /// says the node refused is halved and priced again, down to one item. The groups after it
+        /// keep the size the node priced, so one refusal teaches the size for the rest of the
+        /// selection. A single item the node still refuses is kept as priced, and the confirmation
+        /// warns about it.
+        /// </remarks>
+        public async Task<List<T>> PriceInGroupsAsync<T>(IEnumerable<string> nftIds,
+            Func<IReadOnlyList<string>, Task<T>> priceGroup, Func<T, bool> tooHeavy)
         {
             var ids = nftIds?.Where(x => !string.IsNullOrEmpty(x)).ToList() ?? new List<string>();
             if (ids.Count == 0)
@@ -57,7 +70,36 @@ namespace Poltergeist.Wallet
                 throw new ArgumentException("No NFTs provided.", nameof(nftIds));
             }
 
-            return Chunk(ids, ChunkSize).Cast<IReadOnlyList<string>>().ToList();
+            var priced = new List<T>();
+            var size = ChunkSize;
+            var largestPriced = 0;
+            var start = 0;
+            while (start < ids.Count)
+            {
+                var group = ids.GetRange(start, Math.Min(size, ids.Count - start));
+                var result = await priceGroup(group);
+                var refused = tooHeavy(result);
+                if (refused && group.Count > 1)
+                {
+                    size = group.Count / 2;
+                    continue;
+                }
+
+                priced.Add(result);
+                start += group.Count;
+                if (refused)
+                {
+                    // A single item the node refuses says nothing about the items after it. They
+                    // start again at the largest size the node priced, or at the chunk size.
+                    size = largestPriced > 0 ? largestPriced : ChunkSize;
+                }
+                else
+                {
+                    largestPriced = Math.Max(largestPriced, group.Count);
+                }
+            }
+
+            return priced;
         }
 
         /// <summary>
@@ -190,21 +232,6 @@ namespace Poltergeist.Wallet
 
             descBuilder.Append($"to {destination}.");
             return descBuilder.ToString();
-        }
-
-        private static IEnumerable<List<T>> Chunk<T>(IReadOnlyList<T> source, int size)
-        {
-            for (var i = 0; i < source.Count; i += size)
-            {
-                var length = Math.Min(size, source.Count - i);
-                var chunk = new List<T>(length);
-                for (var j = 0; j < length; j++)
-                {
-                    chunk.Add(source[i + j]);
-                }
-
-                yield return chunk;
-            }
         }
     }
 }

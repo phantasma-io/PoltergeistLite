@@ -221,7 +221,8 @@ namespace Poltergeist
             // what calls UpdateAPIs when it moves to another endpoint.
             GasConfigProvider = new WalletGasConfigProvider(() => phantasmaApi);
             FeeEstimator = new WalletFeeEstimator(GasConfigProvider, () => phantasmaApi, () => WalletIdentifier,
-                offerMarginPercent: () => Settings.feeOfferMarginPercent);
+                offerMarginPercent: () => Settings.feeOfferMarginPercent,
+                availableFuel: () => CurrentState?.GetAvailableAmount(DomainSettings.FuelTokenSymbol) ?? BigInteger.Zero);
             _rpcHealth = new RpcHealth(() => Settings, () => UpdateAPIs());
             Settings = WalletRuntime.GetSettings();
 

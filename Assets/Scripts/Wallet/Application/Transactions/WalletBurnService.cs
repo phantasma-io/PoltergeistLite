@@ -147,7 +147,9 @@ namespace Poltergeist.Wallet
                     sb.SpendGas(target);
                     return sb.EndScript();
                 },
-                parameters: WalletFeeEstimator.ForScriptOperations(1, BurnFungibleScriptStorageQuanta));
+                parameters: WalletFeeEstimator.ForScriptStorage(BurnFungibleScriptStorageQuanta),
+                // Burning KCAL takes it from the same balance that pays the gas.
+                fuelMoved: string.Equals(symbol, DomainSettings.FuelTokenSymbol, StringComparison.OrdinalIgnoreCase) ? burnAmount : BigInteger.Zero);
 
             var plan = WalletTransactionDraft.ForSingleScript($"Burn {WalletAmountFormatter.Format(burnAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {symbol} tokens", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, burnAmount);
@@ -243,22 +245,19 @@ namespace Poltergeist.Wallet
                 // Split into groups, the same way NFT transfers are. A burn script also grows with
                 // every item, in size, in work units, in events and in the rows it frees. One script
                 // without a limit would outgrow the fee estimate made for it.
-                scripts = new List<byte[]>();
-                var fees = new List<WalletFeeEstimate>();
-                foreach (var chunk in _nftBuilder.SplitIds(ids))
-                {
-                    var (script, chunkFee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                var groups = await _nftBuilder.PriceInGroupsAsync(ids,
+                    chunk => accountManager.FeeEstimator.BuildScriptWithGasAsync(
                         accountManager.Settings.nexusName,
                         DomainSettings.RootChainName,
                         null,
                         target.GetPublicKey(),
                         (gasPrice, gasLimit) => _nftBuilder.BuildBurnScript(symbol, chunk, target, gasPrice, gasLimit),
-                        parameters: WalletFeeEstimator.ForScriptOperations(chunk.Count, NftBurnScriptStorageQuanta(chunk.Count)));
-                    scripts.Add(script);
-                    fees.Add(chunkFee);
-                }
+                        parameters: WalletFeeEstimator.ForScriptStorage(NftBurnScriptStorageQuanta(chunk.Count)),
+                        operationCount: chunk.Count),
+                    priced => priced.Estimate.IsRefusedAsTooHeavy);
 
-                fee = WalletFeeEstimate.Aggregate(fees);
+                scripts = groups.Select(group => group.Script).ToList();
+                fee = WalletFeeEstimate.Aggregate(groups.Select(group => group.Estimate).ToList());
             }
             catch (Exception e)
             {

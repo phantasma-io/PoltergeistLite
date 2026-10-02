@@ -94,12 +94,14 @@ namespace Phantasma.Tests
         }
 
         private static object MakeEstimator(object provider, string walletIdentifier,
-            Func<string, Task<EstimateTransactionResult>> tier2, int offerMarginPercent = 0)
+            Func<string, Task<EstimateTransactionResult>> tier2, int offerMarginPercent = 0, BigInteger? availableFuel = null)
         {
             var ctor = EstimatorType.GetConstructors().Single();
+            // Without a balance the estimator asks the node nothing about a script's ceiling.
+            var fuel = availableFuel.HasValue ? (Func<BigInteger>)(() => availableFuel.Value) : null;
             return ctor.Invoke(new object[]
             {
-                provider, null, (Func<string>)(() => walletIdentifier), tier2, (Func<int>)(() => offerMarginPercent)
+                provider, null, (Func<string>)(() => walletIdentifier), tier2, (Func<int>)(() => offerMarginPercent), fuel
             });
         }
 
@@ -124,6 +126,26 @@ namespace Phantasma.Tests
         private static T Prop<T>(object instance, string name)
         {
             return (T)instance.GetType().GetProperty(name).GetValue(instance);
+        }
+
+        /// <summary>Returns the name of the warning an estimate carries, such as "None".</summary>
+        private static string WarningOf(object estimate)
+        {
+            return Prop<object>(estimate, "Warning").ToString();
+        }
+
+        /// <summary>Adds up estimates the way a draft split into several transactions does.</summary>
+        private static object AddUp(params object[] parts)
+        {
+            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var list = (System.Collections.IList)Activator.CreateInstance(
+                typeof(System.Collections.Generic.List<>).MakeGenericType(estimateType));
+            foreach (var part in parts)
+            {
+                list.Add(part);
+            }
+
+            return estimateType.GetMethod("Aggregate").Invoke(null, new object[] { list });
         }
 
         private static object EstimateCarbon(object estimator, TxMsg tx, FeePlanOptions options = null)
@@ -165,9 +187,9 @@ namespace Phantasma.Tests
         }
 
         /// <summary>Runs the text the confirmation shows for a transaction the dry-run rejected.</summary>
-        private static string DescribeAbortWarning(object estimate)
+        private static string DescribeSendWarning(object estimate)
         {
-            return (string)OrchestratorType.GetMethod("DescribeAbortWarning")
+            return (string)OrchestratorType.GetMethod("DescribeSendWarning")
                 .Invoke(null, new object[] { estimate, KcalDecimals });
         }
 
@@ -357,7 +379,7 @@ namespace Phantasma.Tests
             var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
             var task = (Task)method.Invoke(estimator, new object[]
             {
-                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null
+                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null, BigInteger.Zero, 1
             });
             task.GetAwaiter().GetResult();
             var result = task.GetType().GetProperty("Result").GetValue(task);
@@ -425,7 +447,7 @@ namespace Phantasma.Tests
 
         // A failed dry run belongs to the transaction it was made for. The next quote asks the
         // node again, so a failure that passed by itself never leaves the transactions that follow
-        // unchecked.
+        // unchecked. Each quote sends a dry run that gets no answer twice.
         [Test]
         public void Tier2_FailureDoesNotSilenceTheNextQuote()
         {
@@ -439,7 +461,26 @@ namespace Phantasma.Tests
             var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", tier2);
             EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
             EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
-            Assert.AreEqual(2, tier2Calls, "the second quote asks the node again after a failed first one");
+            Assert.AreEqual(4, tier2Calls, "each quote sends its dry run twice, and the second quote asks the node again");
+        }
+
+        // A dry run that got no answer is sent once more, and the second answer prices the
+        // transaction. A refusal as too heavy is never sent again, see
+        // BuildScriptWithGas_ARefusedQuestionIsNotAskedAgain.
+        [Test]
+        public void Tier2_ADryRunWithoutAnAnswerIsSentOnceMore()
+        {
+            var calls = 0;
+            var answersTheSecondTime = new Func<string, Task<EstimateTransactionResult>>(_ =>
+                ++calls == 1
+                    ? Task.FromException<EstimateTransactionResult>(new Exception("503 estimate service unavailable"))
+                    : Task.FromResult(CompletedRun()));
+
+            var estimate = EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", answersTheSecondTime), MakeTransfer("PGL2.0.4"));
+
+            Assert.AreEqual(2, calls);
+            Assert.AreEqual(NodeBill, Prop<ulong>(estimate, "ExpectedGasBill"), "the bill comes from the second answer");
+            Assert.IsTrue(Prop<bool>(estimate, "IsExact"));
         }
 
         // The provider has to fetch once and then serve the cached snapshot until it expires. After
@@ -552,7 +593,7 @@ namespace Phantasma.Tests
             Assert.IsNull(DescribeShortfall(quote, availableFuel: 5_000_000_000, availableDeposit: 200_000),
                 "a transaction the balances cover must not be refused over a dry-run verdict");
 
-            var warning = DescribeAbortWarning(quote);
+            var warning = DescribeSendWarning(quote);
             StringAssert.Contains("balance too low", warning, "the user has to see the reason the node gave");
             StringAssert.Contains("0.5", warning, "the offer is the most such a transaction can cost, so the offer is the number shown");
             StringAssert.Contains(DomainSettings.FuelTokenSymbol, warning);
@@ -581,7 +622,7 @@ namespace Phantasma.Tests
             var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
             var estimate = EstimateCarbon(estimator, MakeTransfer("PGL2.0.4"));
 
-            Assert.IsNull(DescribeAbortWarning(estimate));
+            Assert.IsNull(DescribeSendWarning(estimate));
         }
 
         // The payload field of a transaction holds 255 bytes. A node running the current rules
@@ -661,7 +702,7 @@ namespace Phantasma.Tests
 
             var task = (Task)method.Invoke(estimator, new object[]
             {
-                "testnet", "main", null, payer.Address.GetPublicKey(), buildScript, NativeFeeKind.Script, null
+                "testnet", "main", null, payer.Address.GetPublicKey(), buildScript, NativeFeeKind.Script, null, BigInteger.Zero, 1
             });
             task.GetAwaiter().GetResult();
             var result = task.GetType().GetProperty("Result").GetValue(task);
@@ -770,7 +811,7 @@ namespace Phantasma.Tests
             var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
             var task = (Task)method.Invoke(estimator, new object[]
             {
-                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null
+                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null, BigInteger.Zero, 1
             });
             task.GetAwaiter().GetResult();
             var result = task.GetType().GetProperty("Result").GetValue(task);
@@ -779,7 +820,7 @@ namespace Phantasma.Tests
             var plain = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
             var plainTask = (Task)method.Invoke(plain, new object[]
             {
-                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null
+                "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null, BigInteger.Zero, 1
             });
             plainTask.GetAwaiter().GetResult();
             var plainEstimate = plainTask.GetType().GetProperty("Result").GetValue(plainTask).GetType()
@@ -791,5 +832,608 @@ namespace Phantasma.Tests
                 "the margin has to reach the ceiling of a script as well");
         }
 
+        // The payer's balance, and the bill and the recommendation of a node for a script. The
+        // recommendation is the bill plus the node's own margin. Round numbers, no network.
+        private const ulong PayerBalance = 100_000_000_000;
+        private const ulong NodeBill = 1_000_000_000;
+        private const ulong NodeCeiling = 1_150_000_000;
+
+        private static EstimateTransactionResult CompletedRun()
+        {
+            return new EstimateTransactionResult
+            {
+                WouldAbort = false,
+                GasBillKcalBase = NodeBill.ToString(),
+                DataRows = "0",
+                DataEscrowAtoms = "0",
+                DataRefundAtoms = "0",
+                RecommendedMaxGas = NodeCeiling.ToString(),
+                RecommendedMaxData = "0"
+            };
+        }
+
+        /// <summary>
+        /// Returns a dry run that completes with the bill and the recommendation above, and records
+        /// the gas offer of every envelope it is asked about.
+        /// </summary>
+        private static Func<string, Task<EstimateTransactionResult>> CompletingNode(System.Collections.Generic.List<ulong> offers)
+        {
+            return txData =>
+            {
+                offers.Add(CarbonBlob.New<SignedTxMsg>(Base16.Decode(txData)).msg.maxGas);
+                return Task.FromResult(CompletedRun());
+            };
+        }
+
+        /// <summary>
+        /// Builds a KCAL transfer script through BuildScriptWithGasAsync with a real payer, so the
+        /// dry runs are attempted. Returns the gas limits the script was built with, in order, and
+        /// the estimate.
+        /// </summary>
+        private static (System.Collections.Generic.List<BigInteger> limits, object estimate) BuildTransferScript(object estimator, BigInteger fuelMoved = default, int operationCount = 1)
+        {
+            var payer = PhantasmaKeys.Generate();
+            var limits = new System.Collections.Generic.List<BigInteger>();
+            Func<BigInteger, BigInteger, byte[]> buildScript = (price, limit) =>
+            {
+                limits.Add(limit);
+                var sb = new ScriptBuilder();
+                sb.AllowGas(payer.Address, Address.Null, price, limit);
+                sb.TransferTokens("KCAL", payer.Address, Address.Null, 1000);
+                sb.SpendGas(payer.Address);
+                return sb.EndScript();
+            };
+
+            var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
+            var task = (Task)method.Invoke(estimator, new object[]
+            {
+                "testnet", "main", null, payer.Address.GetPublicKey(), buildScript, NativeFeeKind.Script, null, fuelMoved, operationCount
+            });
+            task.GetAwaiter().GetResult();
+            var result = task.GetType().GetProperty("Result").GetValue(task);
+            return (limits, result.GetType().GetField("Item2").GetValue(result));
+        }
+
+        // Tier-1 has no formula for the work of a script, only a flat allowance, so the node says
+        // what the script costs. The question offers the payer's whole balance, because the dry run
+        // holds the offer back first and a run that stops at a lower ceiling tells nothing about
+        // the bill. The node's recommendation becomes the ceiling of the script the user signs.
+        // That script differs from the question only in its limit, so the node is asked once, and
+        // the question's bill is shown as a bound.
+        [Test]
+        public void BuildScriptWithGas_TakesTheCeilingFromTheNode()
+        {
+            var offers = new System.Collections.Generic.List<ulong>();
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(offers), availableFuel: PayerBalance);
+
+            var (limits, estimate) = BuildTransferScript(estimator);
+
+            Assert.AreEqual(3, limits.Count, "the script is built three times: the sizing probe, the question, the final script");
+            Assert.AreEqual(1, offers.Count, "the node is asked once, about the question");
+            Assert.AreEqual(PayerBalance, offers[0], "the question offers the payer's whole balance");
+            Assert.AreEqual(new BigInteger(NodeCeiling), limits.Last(), "the script the user signs declares the node's ceiling");
+            Assert.AreEqual(NodeCeiling, Prop<ulong>(estimate, "MaxGas"), "the offer the wallet checks is the ceiling the script declares");
+            Assert.AreEqual(NodeBill, Prop<ulong>(estimate, "ExpectedGasBill"));
+            Assert.IsFalse(Prop<bool>(estimate, "IsExact"), "the bill was measured on the question, whose limit is a longer number");
+            Assert.AreEqual("None", WarningOf(estimate));
+        }
+
+        // The question completed with the payer's balance as its offer, so that offer covers the
+        // bill. The node's recommendation is the bill plus 15 percent, and a payer who holds less
+        // than that still sends the transaction: the ceiling is cut down to the offer. Here the
+        // balance of 1,100,000,000 lies between the bill of 1,000,000,000 and the recommendation
+        // of 1,150,000,000.
+        [Test]
+        public void BuildScriptWithGas_CapsTheCeilingAtTheOfferOfTheQuestion()
+        {
+            const ulong balance = 1_100_000_000;
+            var offers = new System.Collections.Generic.List<ulong>();
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(offers), availableFuel: balance);
+
+            var (limits, estimate) = BuildTransferScript(estimator);
+
+            Assert.AreEqual(balance, offers[0]);
+            Assert.AreEqual(new BigInteger(balance), limits.Last(), "the script declares the offer the run completed with");
+            Assert.AreEqual(balance, Prop<ulong>(estimate, "MaxGas"));
+            Assert.IsNull(DescribeShortfall(estimate, availableFuel: balance, availableDeposit: 0),
+                "the payer holds the whole ceiling, so the wallet does not refuse the transaction");
+        }
+
+        // The dry run holds the whole offer back before the script runs. A script that moves KCAL
+        // itself would then find nothing to move, so the question offers the balance minus that
+        // amount.
+        [Test]
+        public void BuildScriptWithGas_OffersTheBalanceMinusTheKcalTheScriptMoves()
+        {
+            var offers = new System.Collections.Generic.List<ulong>();
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(offers), availableFuel: PayerBalance);
+
+            BuildTransferScript(estimator, fuelMoved: 30_000_000_000);
+
+            Assert.AreEqual(PayerBalance - 30_000_000_000, offers[0]);
+        }
+
+        // A script that moves the whole balance leaves nothing to offer. The node is not asked, the
+        // Tier-1 ceiling stands, and the dry run of the final script is the only one.
+        [Test]
+        public void BuildScriptWithGas_AsksNothingWhenTheScriptMovesTheWholeBalance()
+        {
+            var offers = new System.Collections.Generic.List<ulong>();
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(offers), availableFuel: PayerBalance);
+
+            var (limits, _) = BuildTransferScript(estimator, fuelMoved: PayerBalance);
+
+            Assert.AreEqual(2, limits.Count, "no question: the sizing probe and the final script only");
+            Assert.AreEqual(1, offers.Count);
+            Assert.AreEqual((ulong)limits.Last(), offers[0], "the only dry run is the one of the final script");
+        }
+
+        // The user's margin goes on top of the node's ceiling, as on every other offer. 10 percent
+        // of 1150000000 is 115000000.
+        [Test]
+        public void BuildScriptWithGas_AddsTheMarginToTheNodesCeiling()
+        {
+            var offers = new System.Collections.Generic.List<ulong>();
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(offers), offerMarginPercent: 10, availableFuel: PayerBalance);
+
+            var (limits, estimate) = BuildTransferScript(estimator);
+
+            Assert.AreEqual(new BigInteger(1_265_000_000UL), limits.Last());
+            Assert.AreEqual(1_265_000_000UL, Prop<ulong>(estimate, "MaxGas"));
+        }
+
+        // The margin goes on top of the node's ceiling, and the result is still cut down to the
+        // offer the question completed with. With 10 percent the ceiling would be 1,265,000,000,
+        // above the balance of 1,200,000,000, so the script declares the balance. The run
+        // completed with that offer, so the offer covers the bill.
+        [Test]
+        public void BuildScriptWithGas_CapsTheMarginAtTheOfferOfTheQuestion()
+        {
+            const ulong balance = 1_200_000_000;
+            var offers = new System.Collections.Generic.List<ulong>();
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(offers), offerMarginPercent: 10, availableFuel: balance);
+
+            var (limits, estimate) = BuildTransferScript(estimator);
+
+            Assert.AreEqual(balance, offers[0]);
+            Assert.AreEqual(new BigInteger(balance), limits.Last(), "the margin does not lift the ceiling above the offer of the question");
+            Assert.AreEqual(balance, Prop<ulong>(estimate, "MaxGas"));
+        }
+
+        // The node takes the ceiling of a script transaction out of the script's AllowGas call. The
+        // question is a copy of the script whose limit is the payer's balance, so its envelope has to
+        // offer the ceiling that copy declares. When the two differ, the node answers "gas mismatch"
+        // to every script the wallet asks about.
+        [Test]
+        public void BuildScriptWithGas_TheQuestionDeclaresTheCeilingItsEnvelopeOffers()
+        {
+            var envelopes = new System.Collections.Generic.List<SignedTxMsg>();
+            var node = new Func<string, Task<EstimateTransactionResult>>(txData =>
+            {
+                envelopes.Add(CarbonBlob.New<SignedTxMsg>(Base16.Decode(txData)));
+                return Task.FromResult(CompletedRun());
+            });
+
+            BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", node, availableFuel: PayerBalance));
+
+            Assert.AreEqual(1, envelopes.Count, "the node is asked once, about the question");
+            var question = envelopes[0].msg;
+            var script = ((TxMsgPhantasma)question.msg).script;
+            var readCeiling = EstimatorType.GetMethod("TryReadScriptGasCeiling", BindingFlags.NonPublic | BindingFlags.Static);
+            var arguments = new object[] { script, 0UL };
+            Assert.IsTrue((bool)readCeiling.Invoke(null, arguments), "the question's script declares a ceiling");
+            Assert.AreEqual(PayerBalance, question.maxGas, "the question offers the payer's whole balance");
+            Assert.AreEqual(question.maxGas, (ulong)arguments[1], "the script declares the ceiling its envelope offers");
+        }
+
+        // A run that does not complete even with the whole balance as its offer says nothing about
+        // the bill. The script keeps the Tier-1 ceiling it would have without any node, and the
+        // final dry run reports the verdict.
+        [Test]
+        public void BuildScriptWithGas_KeepsTheTier1CeilingWhenTheNodeCannotFinish()
+        {
+            var aborting = new Func<string, Task<EstimateTransactionResult>>(_ => Task.FromResult(new EstimateTransactionResult
+            {
+                WouldAbort = true,
+                AbortReason = "gas fees",
+                GasBillKcalBase = "0",
+                DataRows = "0",
+                DataEscrowAtoms = "0",
+                DataRefundAtoms = "0"
+            }));
+
+            var (_, estimate) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", aborting, availableFuel: PayerBalance));
+            var (_, tier1Only) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2));
+
+            Assert.AreEqual(Prop<ulong>(tier1Only, "MaxGas"), Prop<ulong>(estimate, "MaxGas"));
+            Assert.AreEqual("gas fees", Prop<string>(estimate, "AbortReason"));
+        }
+
+        // The node priced the question. A second request about the final script is not made, so a
+        // node that would fail it changes nothing: the question's numbers are shown as a bound, and
+        // a script of several operations, here 50 NFTs, carries no warning.
+        [Test]
+        public void BuildScriptWithGas_DoesNotAskAgainAfterAPricedQuestion()
+        {
+            var calls = 0;
+            var answersOnce = new Func<string, Task<EstimateTransactionResult>>(_ =>
+                ++calls == 1
+                    ? Task.FromResult(CompletedRun())
+                    : Task.FromException<EstimateTransactionResult>(new Exception("network failure")));
+
+            var (_, estimate) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", answersOnce, availableFuel: PayerBalance), operationCount: 50);
+
+            Assert.AreEqual(1, calls);
+            Assert.AreEqual(NodeCeiling, Prop<ulong>(estimate, "MaxGas"));
+            Assert.AreEqual(NodeBill, Prop<ulong>(estimate, "ExpectedGasBill"), "the bill the question returned is shown");
+            Assert.IsFalse(Prop<bool>(estimate, "IsExact"), "a bill measured on the longer question script is a bound");
+            Assert.IsNull(Prop<string>(estimate, "AbortReason"));
+            Assert.AreEqual("None", WarningOf(estimate), "the node priced the question, so the script needs no warning");
+            Assert.IsNull(DescribeSendWarning(estimate));
+        }
+
+        // A node that gives no answer to the question is not asked about the final script. The
+        // question was already sent twice. The script keeps the Tier-1 ceiling, and a script of
+        // one operation goes without a warning.
+        [Test]
+        public void BuildScriptWithGas_AQuestionWithoutAnAnswerIsNotAskedAgain()
+        {
+            var calls = 0;
+            var silent = new Func<string, Task<EstimateTransactionResult>>(_ =>
+            {
+                calls++;
+                return Task.FromException<EstimateTransactionResult>(new Exception("503 estimate service unavailable"));
+            });
+
+            var (_, estimate) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", silent, availableFuel: PayerBalance));
+            var (_, tier1Only) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2));
+
+            Assert.AreEqual(2, calls, "the question twice, and nothing about the final script");
+            Assert.AreEqual(Prop<ulong>(tier1Only, "MaxGas"), Prop<ulong>(estimate, "MaxGas"));
+            Assert.AreEqual("None", WarningOf(estimate));
+        }
+
+        // The question can fail because of the question itself: its offer is the cached balance,
+        // and the node refuses to hold back more than the payer really has. The final script, with
+        // its Tier-1 ceiling, is therefore dry-run once, and its own answer is the one shown. Here
+        // the question aborts and the final script completes.
+        [Test]
+        public void BuildScriptWithGas_AnAbortedQuestionGetsTheVerdictOfTheFinalScript()
+        {
+            var offers = new System.Collections.Generic.List<ulong>();
+            var questionFailsFirst = new Func<string, Task<EstimateTransactionResult>>(txData =>
+            {
+                offers.Add(CarbonBlob.New<SignedTxMsg>(Base16.Decode(txData)).msg.maxGas);
+                return Task.FromResult(offers.Count == 1
+                    ? new EstimateTransactionResult { WouldAbort = true, AbortReason = "FeeEscrow failure", GasBillKcalBase = "0", DataRows = "0", DataEscrowAtoms = "0", DataRefundAtoms = "0" }
+                    : CompletedRun());
+            });
+
+            var (limits, estimate) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", questionFailsFirst, availableFuel: PayerBalance));
+            var (_, tier1Only) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2));
+
+            Assert.AreEqual(2, offers.Count, "the question, then the final script");
+            Assert.AreEqual((ulong)limits.Last(), offers[1], "the second dry run is the one of the script the user signs");
+            Assert.AreEqual(Prop<ulong>(tier1Only, "MaxGas"), Prop<ulong>(estimate, "MaxGas"), "the final script keeps the Tier-1 ceiling");
+            Assert.AreEqual(NodeBill, Prop<ulong>(estimate, "ExpectedGasBill"));
+            Assert.IsTrue(Prop<bool>(estimate, "IsExact"), "the final script's own dry run is exact");
+            Assert.AreEqual("None", WarningOf(estimate), "the abort of the question says nothing about the final script");
+        }
+
+        // The question aborts, and the dry run of the final script then gets no answer. The
+        // question's verdict is the only thing the node said about this script, so the estimate
+        // keeps it and the confirmation asks before it sends. Without it a script of one operation
+        // would go out with no warning, and the reason would stand only in the log.
+        [Test]
+        public void BuildScriptWithGas_AnAbortedQuestionKeepsItsVerdictWhenTheFinalScriptGetsNoAnswer()
+        {
+            var calls = 0;
+            var abortsThenFails = new Func<string, Task<EstimateTransactionResult>>(_ =>
+                ++calls == 1
+                    ? Task.FromResult(new EstimateTransactionResult { WouldAbort = true, AbortReason = "minimum stake duration not met", GasBillKcalBase = "0", DataRows = "0", DataEscrowAtoms = "0", DataRefundAtoms = "0" })
+                    : Task.FromException<EstimateTransactionResult>(new Exception("network failure")));
+
+            var (_, estimate) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", abortsThenFails, availableFuel: PayerBalance));
+            var (_, tier1Only) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2));
+
+            Assert.AreEqual(3, calls, "the question, then the final script twice");
+            Assert.AreEqual(Prop<ulong>(tier1Only, "MaxGas"), Prop<ulong>(estimate, "MaxGas"), "the final script keeps the Tier-1 ceiling");
+            Assert.AreEqual("ExpectedToFail", WarningOf(estimate));
+            Assert.AreEqual("minimum stake duration not met", Prop<string>(estimate, "AbortReason"));
+            StringAssert.Contains("minimum stake duration not met", DescribeSendWarning(estimate));
+        }
+
+        // Stands in for the node's refusal of a script above its work budget. The RPC answers it
+        // with HTTP 400 and this sentence, and the SDK hands the sentence over inside the message.
+        private static Func<string, Task<EstimateTransactionResult>> TooHeavyNode =>
+            _ => Task.FromException<EstimateTransactionResult>(new Exception(
+                "HTTP/1.1 400 Bad Request\nResponse code: 400\nError message: Transaction too heavy to estimate: VM work budget exceeded"));
+
+        // The node refusing to run a script says something about the script and nothing about
+        // the service. The estimate carries that refusal, keeps the Tier-1 ceiling, and holds no
+        // verdict, because the node never ran the script.
+        [Test]
+        public void Tier2_TooHeavyIsAVerdictAboutTheScriptAndNotAnOutage()
+        {
+            var (_, estimate) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", TooHeavyNode, availableFuel: PayerBalance));
+            var (_, tier1Only) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2));
+
+            Assert.AreEqual("CannotEstimate", WarningOf(estimate));
+            Assert.IsNull(Prop<string>(estimate, "AbortReason"), "the node ran nothing, so there is no verdict");
+            Assert.IsFalse(Prop<bool>(estimate, "IsExact"));
+            Assert.AreEqual(Prop<ulong>(tier1Only, "MaxGas"), Prop<ulong>(estimate, "MaxGas"));
+            Assert.AreEqual("None", WarningOf(tier1Only), "a failed request is not a refusal");
+        }
+
+        // A Carbon message is priced by the chain's own formula, so a node that refuses to dry-run it
+        // because it is above the node's work budget changes nothing: the planned numbers and their
+        // exactness stay, and there is no warning. A transfer of very many NFTs in one message can
+        // be refused that way.
+        [Test]
+        public void CarbonEstimate_ARefusalOfTheNodeKeepsThePlannedFee()
+        {
+            var refused = EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", TooHeavyNode), MakeTransfer("PGL2.0.4"));
+            var planned = EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2), MakeTransfer("PGL2.0.4"));
+
+            Assert.AreEqual("None", WarningOf(refused));
+            Assert.AreEqual(Prop<ulong>(planned, "MaxGas"), Prop<ulong>(refused, "MaxGas"));
+            Assert.AreEqual(Prop<ulong>(planned, "ExpectedGasBill"), Prop<ulong>(refused, "ExpectedGasBill"));
+            Assert.AreEqual(Prop<bool>(planned, "IsExact"), Prop<bool>(refused, "IsExact"),
+                "the refusal does not turn the plan into a bound");
+        }
+
+        // Nothing but the node can price a script. When the node refuses to dry-run a script a dapp
+        // sent, the user is warned, the same as for a script the wallet built.
+        [Test]
+        public void DappScript_ARefusalOfTheNodeStillWarns()
+        {
+            var payer = PhantasmaKeys.Generate();
+            var sb = new ScriptBuilder();
+            sb.AllowGas(payer.Address, Address.Null, 1, 5_000_000_000);
+            sb.TransferTokens("KCAL", payer.Address, Address.Null, 1000);
+            sb.SpendGas(payer.Address);
+
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", TooHeavyNode);
+            var estimate = AwaitEstimate(EstimatorType.GetMethod("EstimateDappScriptAsync")
+                .Invoke(estimator, new object[] { "testnet", "main", sb.EndScript(), null, payer.Address.GetPublicKey() }));
+
+            Assert.AreEqual("CannotEstimate", WarningOf(estimate));
+        }
+
+        // The node refuses a script above its work budget whatever the offer, so the final script
+        // would be refused the same way. The refusal of the question is enough: the node is asked
+        // once, and the group is marked for halving even if a second request would fail for
+        // another reason.
+        [Test]
+        public void BuildScriptWithGas_ARefusedQuestionIsNotAskedAgain()
+        {
+            var calls = 0;
+            var refusesOnce = new Func<string, Task<EstimateTransactionResult>>(txData =>
+                ++calls == 1
+                    ? TooHeavyNode(txData)
+                    : Task.FromException<EstimateTransactionResult>(new Exception("network failure")));
+
+            var (_, estimate) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", refusesOnce, availableFuel: PayerBalance), operationCount: 100);
+
+            Assert.AreEqual(1, calls);
+            Assert.AreEqual("CannotEstimate", WarningOf(estimate), "the services halve a group on this warning");
+            Assert.IsTrue(Prop<bool>(estimate, "IsRefusedAsTooHeavy"), "the property the NFT services halve on");
+        }
+
+        // The NFT services split a group only when the node could not run its script at all. A
+        // group the node ran fits its work budget, so a priced script and a script the node expects
+        // to fail both stay whole.
+        [Test]
+        public void IsRefusedAsTooHeavy_IsFalseForAScriptTheNodeRan()
+        {
+            var failingNode = new Func<string, Task<EstimateTransactionResult>>(_ => Task.FromResult(new EstimateTransactionResult
+            {
+                WouldAbort = true,
+                AbortReason = "balance",
+                GasBillKcalBase = "0",
+                DataRows = "0",
+                DataEscrowAtoms = "0",
+                DataRefundAtoms = "0"
+            }));
+
+            var (_, priced) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(new System.Collections.Generic.List<ulong>()), availableFuel: PayerBalance));
+            var (_, failing) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", failingNode, availableFuel: PayerBalance));
+
+            Assert.AreEqual("None", WarningOf(priced));
+            Assert.AreEqual("ExpectedToFail", WarningOf(failing));
+            Assert.IsFalse(Prop<bool>(priced, "IsRefusedAsTooHeavy"));
+            Assert.IsFalse(Prop<bool>(failing, "IsRefusedAsTooHeavy"));
+        }
+
+        // A script the node could not price is sent only after the user was warned, and the
+        // warning names the most it can cost, which is the offer.
+        [Test]
+        public void SendWarning_NamesAScriptTheNodeCannotEstimate()
+        {
+            // 5,000,000,000 kcal-base is 0.5 KCAL at 10 decimals.
+            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var estimate = estimateType.GetMethod("FromDeclaredScriptCeiling").Invoke(null, new object[] { 5_000_000_000UL });
+            estimate = estimateType.GetMethod("WithCannotEstimate").Invoke(estimate, null);
+
+            var warning = DescribeSendWarning(estimate);
+            StringAssert.Contains("cannot estimate", warning);
+            StringAssert.Contains("0.5 " + DomainSettings.FuelTokenSymbol, warning, "the offer is the most such a transaction can cost");
+
+            var forScript = FindType("Poltergeist.Wallet.WalletTransactionDraft").GetMethod("ForSingleScript");
+            var draft = forScript.Invoke(null, new object[] { "transfer", new byte[] { 1 }, "main", estimate, ProofOfWork.None, null, null });
+            var phantasma = Enum.Parse(FindType("Poltergeist.PlatformKind"), "Phantasma");
+            Assert.IsTrue((bool)OrchestratorType.GetMethod("NeedsSendAnywayConfirmation").Invoke(null, new[] { draft, phantasma }),
+                "a script the node could not price is asked about before it is sent");
+        }
+
+        // The node's work budget is a setting of the node that nothing publishes, so a group the
+        // node refuses is halved until the node prices it, and the order of the selection is kept.
+        // The groups after it start at the size the node priced. Here the node refuses every group
+        // above 30 items.
+        [Test]
+        public void NftGroups_AreHalvedUntilTheNodePricesThem()
+        {
+            var builderType = FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
+            var builder = Activator.CreateInstance(builderType);
+            var ids = Enumerable.Range(0, 100).Select(i => $"id{i:D3}").ToList();
+            var askedSizes = new System.Collections.Generic.List<int>();
+            Func<System.Collections.Generic.IReadOnlyList<string>, Task<string>> priceGroup = group =>
+            {
+                askedSizes.Add(group.Count);
+                return Task.FromResult(group.Count > 30 ? null : group[0] + ".." + group[group.Count - 1]);
+            };
+            Func<string, bool> tooHeavy = priced => priced == null;
+
+            var task = (Task)builderType.GetMethod("PriceInGroupsAsync").MakeGenericMethod(typeof(string))
+                .Invoke(builder, new object[] { ids, priceGroup, tooHeavy });
+            task.GetAwaiter().GetResult();
+            var groups = (System.Collections.Generic.List<string>)task.GetType().GetProperty("Result").GetValue(task);
+
+            CollectionAssert.AreEqual(new[] { 100, 50, 25, 25, 25, 25 }, askedSizes, "the whole group, its half, then groups of the size the node priced");
+            CollectionAssert.AreEqual(new[] { "id000..id024", "id025..id049", "id050..id074", "id075..id099" }, groups);
+        }
+
+        // One refusal teaches the size for the whole selection: with the node refusing every group
+        // above 60 items, 250 NFTs cost one refusal and five groups of 50. Each chunk of 100 used to
+        // start whole, so every chunk paid its own refusal.
+        [Test]
+        public void NftGroups_AfterARefusalTheRestStartAtThePricedSize()
+        {
+            var builderType = FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
+            var builder = Activator.CreateInstance(builderType);
+            var ids = Enumerable.Range(0, 250).Select(i => $"id{i:D3}").ToList();
+            var askedSizes = new System.Collections.Generic.List<int>();
+            Func<System.Collections.Generic.IReadOnlyList<string>, Task<string>> priceGroup = group =>
+            {
+                askedSizes.Add(group.Count);
+                return Task.FromResult(group.Count > 60 ? null : group[0] + ".." + group[group.Count - 1]);
+            };
+            Func<string, bool> tooHeavy = priced => priced == null;
+
+            var task = (Task)builderType.GetMethod("PriceInGroupsAsync").MakeGenericMethod(typeof(string))
+                .Invoke(builder, new object[] { ids, priceGroup, tooHeavy });
+            task.GetAwaiter().GetResult();
+            var groups = (System.Collections.Generic.List<string>)task.GetType().GetProperty("Result").GetValue(task);
+
+            CollectionAssert.AreEqual(new[] { 100, 50, 50, 50, 50, 50 }, askedSizes, "one refusal, then groups of 50");
+            CollectionAssert.AreEqual(new[] { "id000..id049", "id050..id099", "id100..id149", "id150..id199", "id200..id249" }, groups);
+        }
+
+        // One NFT the node refuses even alone says nothing about the items after it. The groups
+        // after it go back to the largest size the node priced, here 2, and do not stay at one item
+        // each. The node refuses every group with id003 in it and every group above 4 items.
+        [Test]
+        public void NftGroups_ASingleRefusedItemDoesNotShrinkTheGroupsAfterIt()
+        {
+            var builderType = FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
+            var builder = Activator.CreateInstance(builderType);
+            var ids = Enumerable.Range(0, 10).Select(i => $"id{i:D3}").ToList();
+            var askedSizes = new System.Collections.Generic.List<int>();
+            Func<System.Collections.Generic.IReadOnlyList<string>, Task<string>> priceGroup = group =>
+            {
+                askedSizes.Add(group.Count);
+                var refused = group.Count > 4 || group.Contains("id003");
+                return Task.FromResult(refused ? null : group[0] + ".." + group[group.Count - 1]);
+            };
+            Func<string, bool> tooHeavy = priced => priced == null;
+
+            var task = (Task)builderType.GetMethod("PriceInGroupsAsync").MakeGenericMethod(typeof(string))
+                .Invoke(builder, new object[] { ids, priceGroup, tooHeavy });
+            task.GetAwaiter().GetResult();
+            var groups = (System.Collections.Generic.List<string>)task.GetType().GetProperty("Result").GetValue(task);
+
+            CollectionAssert.AreEqual(new[] { 10, 5, 2, 2, 1, 1, 2, 2, 2 }, askedSizes);
+            CollectionAssert.AreEqual(new[] { "id000..id001", "id002..id002", null, "id004..id005", "id006..id007", "id008..id009" }, groups,
+                "the refused item stays as a group of its own, and the groups after it have 2 items again");
+        }
+
+        // One item the node still refuses cannot be halved. It stays, with the refusal on it, so
+        // the confirmation warns about it.
+        [Test]
+        public void NftGroups_KeepASingleItemTheNodeRefuses()
+        {
+            var builderType = FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
+            var builder = Activator.CreateInstance(builderType);
+            Func<System.Collections.Generic.IReadOnlyList<string>, Task<string>> priceGroup = group => Task.FromResult<string>(null);
+            Func<string, bool> tooHeavy = priced => priced == null;
+
+            var task = (Task)builderType.GetMethod("PriceInGroupsAsync").MakeGenericMethod(typeof(string))
+                .Invoke(builder, new object[] { new[] { "a", "b", "c" }, priceGroup, tooHeavy });
+            task.GetAwaiter().GetResult();
+            var groups = (System.Collections.Generic.List<string>)task.GetType().GetProperty("Result").GetValue(task);
+
+            Assert.AreEqual(3, groups.Count, "three items the node refuses end as three groups of one");
+            Assert.IsTrue(groups.All(priced => priced == null));
+        }
+
+        // Tier-1 budgets the work and the events of a script as for one operation. A script of
+        // several operations that no dry run priced is therefore sent with a ceiling that can be
+        // below its bill, and the confirmation says so. A script of one operation is sent as
+        // before, with "up to" and no warning.
+        [Test]
+        public void SendWarning_NamesABatchScriptTheNodeDidNotConfirm()
+        {
+            var (_, batch) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2, availableFuel: PayerBalance), operationCount: 5);
+            var (_, single) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2, availableFuel: PayerBalance), operationCount: 1);
+            var (_, confirmed) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(new System.Collections.Generic.List<ulong>()), availableFuel: PayerBalance), operationCount: 5);
+
+            Assert.AreEqual("FeeNotConfirmed", WarningOf(batch));
+            StringAssert.Contains("did not confirm the fee", DescribeSendWarning(batch));
+            StringAssert.Contains(DomainSettings.FuelTokenSymbol, DescribeSendWarning(batch), "the warning names the most it can cost");
+
+            Assert.AreEqual("None", WarningOf(single), "the SDK allowance was sized for one operation");
+            Assert.IsNull(DescribeSendWarning(single));
+
+            Assert.AreEqual("None", WarningOf(confirmed), "a batch the node priced needs no warning");
+            Assert.IsNull(DescribeSendWarning(confirmed));
+        }
+
+        // A draft split into several transactions warns when one of its parts needs a warning.
+        [Test]
+        public void Aggregate_WarnsWhenOneOfItsPartsNeedsIt()
+        {
+            var (_, confirmed) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(new System.Collections.Generic.List<ulong>()), availableFuel: PayerBalance), operationCount: 50);
+            var (_, unconfirmed) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2, availableFuel: PayerBalance), operationCount: 50);
+
+            var total = AddUp(confirmed, unconfirmed);
+
+            Assert.AreEqual("FeeNotConfirmed", WarningOf(total));
+            Assert.IsFalse(Prop<bool>(total, "IsExact"));
+        }
+
+        // Each part of a split draft is warned about, or not, where it is priced. A part of one NFT
+        // that went without a dry run needs no warning, because the SDK allowance covers one
+        // operation. So a draft whose other parts the node priced is not warned about either. The
+        // draft here is 101 NFTs: 50 and 50 the node priced, and the last one it did not answer for.
+        [Test]
+        public void Aggregate_APartOfOneNftWithoutAnAnswerAddsNoWarning()
+        {
+            var (_, first) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(new System.Collections.Generic.List<ulong>()), availableFuel: PayerBalance), operationCount: 50);
+            var (_, second) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(new System.Collections.Generic.List<ulong>()), availableFuel: PayerBalance), operationCount: 50);
+            var (_, last) = BuildTransferScript(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2, availableFuel: PayerBalance), operationCount: 1);
+
+            var total = AddUp(first, second, last);
+
+            Assert.AreEqual("None", WarningOf(total));
+            Assert.IsNull(DescribeSendWarning(total));
+            Assert.IsFalse(Prop<bool>(total, "IsExact"), "the part without an answer is a bound, so the total is shown with \"up to\"");
+        }
+
+        // A draft can hold a part the node refused to estimate next to a part the node expects to
+        // fail. The user has to read why the second one fails, so the more serious warning wins and
+        // its reason is shown, whatever the order of the parts.
+        [Test]
+        public void Aggregate_ShowsTheReasonOfAPartTheNodeExpectsToFail()
+        {
+            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var fromCeiling = estimateType.GetMethod("FromDeclaredScriptCeiling");
+            var refused = estimateType.GetMethod("WithCannotEstimate").Invoke(fromCeiling.Invoke(null, new object[] { 5_000_000_000UL }), null);
+            var failing = estimateType.GetMethod("WithAbort").Invoke(fromCeiling.Invoke(null, new object[] { 1_000_000_000UL }), new object[] { "not the owner" });
+
+            var total = AddUp(refused, failing);
+
+            Assert.AreEqual("ExpectedToFail", WarningOf(total));
+            StringAssert.Contains("not the owner", DescribeSendWarning(total));
+        }
     }
 }

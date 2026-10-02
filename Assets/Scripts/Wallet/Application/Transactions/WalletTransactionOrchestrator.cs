@@ -91,12 +91,12 @@ namespace Poltergeist.Wallet
             }
 
             var scripts = BuildScriptList(draft);
-            var (feeSummary, abortWarning) = DescribePrice(accountManager, draft);
+            var (feeSummary, sendWarning) = DescribePrice(accountManager, draft);
             // The password prompt shows everything in one text: the description, then the price,
             // then the warning.
-            var description = JoinDescription(draft.Description, feeSummary, abortWarning);
+            var description = JoinDescription(draft.Description, feeSummary, sendWarning);
 
-            if (!await ConfirmAbortRiskAsync(accountManager, draft))
+            if (!await ConfirmSendRiskAsync(accountManager, draft))
             {
                 return (Hash.Null, null, null); // cancelled
             }
@@ -116,7 +116,7 @@ namespace Poltergeist.Wallet
             var txCount = draft.IsCarbonTransaction ? 1 : scripts.Count;
             // The confirmation shows the price in a block of its own under the text, so a long
             // description cannot push it out of sight. The warning stays with the text.
-            var confirmationText = JoinDescription(draft.Description, null, abortWarning);
+            var confirmationText = JoinDescription(draft.Description, null, sendWarning);
             var prepResult = await _ui.ShowSendProgressAsync(confirmationText, feeSummary, txCount);
             if (prepResult != PromptResult.Success)
             {
@@ -151,17 +151,17 @@ namespace Poltergeist.Wallet
         }
 
         /// <summary>
-        /// Asks the user before sending a transaction whose dry-run said it would fail. Returns
-        /// true when there is nothing to ask about, or when the user chose to send it anyway.
+        /// Asks the user before sending a transaction the node could not clear. Returns true when
+        /// there is nothing to ask about, or when the user chose to send it anyway.
         /// </summary>
         /// <remarks>
-        /// The verdict comes from the node running the transaction against the chain as it is now.
+        /// A verdict comes from the node running the transaction against the chain as it is now.
         /// It is a warning and not a refusal. The chain moves on between the dry run and the block,
         /// so a verdict can be wrong, and a wrong one used to leave the user unable to send at all.
         /// Going on has a price: the chain bills the work it did before it stopped, and at most
         /// the whole offer. The user is told that price and decides.
         /// </remarks>
-        private async Task<bool> ConfirmAbortRiskAsync(AccountManager accountManager, WalletTransactionDraft draft)
+        private async Task<bool> ConfirmSendRiskAsync(AccountManager accountManager, WalletTransactionDraft draft)
         {
             if (!NeedsSendAnywayConfirmation(draft, accountManager.CurrentPlatform))
             {
@@ -169,12 +169,12 @@ namespace Poltergeist.Wallet
             }
 
             var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            return await _ui.ConfirmSendAnywayAsync(DescribeAbortWarning(draft.Fee, feeDecimals));
+            return await _ui.ConfirmSendAnywayAsync(DescribeSendWarning(draft.Fee, feeDecimals));
         }
 
         /// <summary>
         /// Returns true when the user has to answer for this draft before it is sent, because the
-        /// node's dry run said it would fail.
+        /// node's dry run said it would fail, or because the node could not price it.
         /// </summary>
         /// <remarks>
         /// A transaction a dapp built is asked about like any other. The prompt that allowed the
@@ -184,17 +184,22 @@ namespace Poltergeist.Wallet
         /// </remarks>
         public static bool NeedsSendAnywayConfirmation(WalletTransactionDraft draft, PlatformKind platform)
         {
-            return platform == PlatformKind.Phantasma && draft?.Fee?.AbortReason != null;
+            return platform == PlatformKind.Phantasma
+                && draft?.Fee != null
+                && draft.Fee.Warning != WalletFeeEstimate.WarningKind.None;
         }
 
         /// <summary>
-        /// Returns the warning for a transaction the node's dry run rejected: the reason the node
-        /// gave, and what sending it anyway costs. Returns null when the dry run raised nothing.
+        /// Returns the warning shown before a transaction the node could not clear is sent, or
+        /// null when there is nothing to warn about. The node's dry run rejected the transaction,
+        /// and the text names the reason; or the node refused to dry-run the script, because it is
+        /// above the node's work budget; or no dry run confirmed the fee of a script of several
+        /// operations. Each one says what sending it anyway can cost.
         /// </summary>
         /// <remarks>
         /// The number shown is the offer, <see cref="WalletFeeEstimate.MaxGas"/>, and not the
         /// expected bill. The expected bill says what a transaction that works costs, and this one
-        /// is not expected to work.
+        /// may not work.
         /// A transaction the chain stops part way is billed for the work it did before it stopped,
         /// which is less than the offer. A transaction whose offer is too small to finish is billed
         /// the whole offer. The text therefore names the offer as the most it can cost, and does
@@ -202,16 +207,27 @@ namespace Poltergeist.Wallet
         /// The storage deposit is a different matter. It is only taken for rows that are really
         /// written, so a transaction that stops gives it back.
         /// </remarks>
-        public static string DescribeAbortWarning(WalletFeeEstimate fee, uint fuelDecimals)
+        public static string DescribeSendWarning(WalletFeeEstimate fee, uint fuelDecimals)
         {
-            if (fee?.AbortReason == null)
+            if (fee == null || fee.Warning == WalletFeeEstimate.WarningKind.None)
             {
                 return null;
             }
 
+            var offer = $"{WalletAmountFormatter.Format(fee.MaxGasAmount, fuelDecimals)} {DomainSettings.FuelTokenSymbol}";
+            if (fee.Warning == WalletFeeEstimate.WarningKind.CannotEstimate)
+            {
+                return $"The network cannot estimate this transaction. It may fail and lose up to {offer}.";
+            }
+
+            if (fee.Warning == WalletFeeEstimate.WarningKind.FeeNotConfirmed)
+            {
+                return $"The network did not confirm the fee. The transaction may fail and lose up to {offer}.";
+            }
+
             var warning = "This transaction is expected to fail on-chain.\n" +
                           $"Reason: {fee.AbortReason}\n" +
-                          $"If you send it, it does nothing and you still pay for the work the chain does, up to the whole offer of {WalletAmountFormatter.Format(fee.MaxGasAmount, fuelDecimals)} {DomainSettings.FuelTokenSymbol}.";
+                          $"If you send it, it does nothing and you still pay for the work the chain does, up to the whole offer of {offer}.";
 
             if (fee.MaxData > 0)
             {
@@ -315,9 +331,9 @@ namespace Poltergeist.Wallet
             return summary;
         }
 
-        // Returns the price lines and the abort warning of a draft. Both are null on a platform
+        // Returns the price lines and the send warning of a draft. Both are null on a platform
         // other than Phantasma, which has no price to show.
-        private static (string feeSummary, string abortWarning) DescribePrice(AccountManager accountManager, WalletTransactionDraft draft)
+        private static (string feeSummary, string sendWarning) DescribePrice(AccountManager accountManager, WalletTransactionDraft draft)
         {
             if (accountManager.CurrentPlatform != PlatformKind.Phantasma)
             {
@@ -329,12 +345,12 @@ namespace Poltergeist.Wallet
             var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
             // The dry-run verdict travels with the fee, so every screen that shows a confirmation
             // shows it, including the one a dapp transaction goes through.
-            return (DescribeFeeSummary(draft.Fee, feeDecimals, soulDecimals), DescribeAbortWarning(draft.Fee, feeDecimals));
+            return (DescribeFeeSummary(draft.Fee, feeDecimals, soulDecimals), DescribeSendWarning(draft.Fee, feeDecimals));
         }
 
         // Joins the description with what the wallet adds to it: the price on the next line, and
         // the warning after an empty line.
-        private static string JoinDescription(string description, string feeSummary, string abortWarning)
+        private static string JoinDescription(string description, string feeSummary, string sendWarning)
         {
             var text = description;
             if (feeSummary != null)
@@ -342,9 +358,9 @@ namespace Poltergeist.Wallet
                 text += "\n" + feeSummary;
             }
 
-            if (abortWarning != null)
+            if (sendWarning != null)
             {
-                text += "\n\n" + abortWarning;
+                text += "\n\n" + sendWarning;
             }
 
             return text;

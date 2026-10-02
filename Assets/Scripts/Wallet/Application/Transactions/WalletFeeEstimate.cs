@@ -14,8 +14,10 @@ namespace Poltergeist.Wallet
     /// something about the chain. The chain returns whatever the settled bill does not use, so an
     /// offer above the bill costs nothing. It only locks that part of the balance for one block.
     /// An offer below the bill aborts the transaction, and the chain still bills the whole offer.
-    /// Ceilings always come from Tier-1. When the node's Tier-2 dry-run was reachable, it sharpens
-    /// the expected numbers (<see cref="IsExact"/>) and never the ceilings.
+    /// The ceilings of a Carbon transaction come from Tier-1. When the node's Tier-2 dry-run was
+    /// reachable, it sharpens the expected numbers (<see cref="IsExact"/>) and never those
+    /// ceilings. The gas ceiling of a script the wallet builds comes from the node, see
+    /// <see cref="WalletFeeEstimator.BuildScriptWithGasAsync"/>.
     /// </remarks>
     public sealed class WalletFeeEstimate
     {
@@ -94,19 +96,70 @@ namespace Poltergeist.Wallet
         public bool IsExact { get; }
 
         /// <summary>
-        /// Set when the Tier-2 dry-run says the transaction would not go through as submitted.
-        /// Null otherwise.
+        /// What the confirmation warns about before a transaction is sent. Every kind but
+        /// <see cref="WarningKind.None"/> is shown with "Send anyway".
+        /// </summary>
+        /// <remarks>
+        /// The kinds are declared from the least serious to the most serious. A draft split into
+        /// several transactions shows the largest kind among its parts, see <see cref="Aggregate"/>.
+        /// </remarks>
+        public enum WarningKind
+        {
+            /// <summary>Nothing to warn about.</summary>
+            None,
+
+            /// <summary>
+            /// A script of several operations that no dry run of the node priced. Tier-1 budgets the
+            /// work and the events of a script as for one operation, so the ceiling of such a script
+            /// can be below its bill.
+            /// </summary>
+            FeeNotConfirmed,
+
+            /// <summary>
+            /// The node refused to dry-run the script, because the script is above the node's work
+            /// budget. The chain itself may still accept it. Nothing is known about its bill beyond
+            /// the Tier-1 bound.
+            /// </summary>
+            CannotEstimate,
+
+            /// <summary>
+            /// The node's dry run expects the transaction to fail. <see cref="AbortReason"/> says why.
+            /// </summary>
+            ExpectedToFail
+        }
+
+        /// <summary>
+        /// The warning of this transaction. It is decided where the transaction is priced, by the
+        /// code that knows what the node answered.
+        /// </summary>
+        public WarningKind Warning { get; }
+
+        /// <summary>
+        /// True when the node refused to dry-run the script as too heavy. The NFT services split
+        /// such a group into smaller ones, see <see cref="WalletNftTransactionBuilder.PriceInGroupsAsync{T}"/>.
+        /// </summary>
+        /// <remarks>
+        /// Splitting is for a group the node could not run at all, because its script is above the
+        /// node's work budget. A group the node ran fits that budget, whatever the verdict was.
+        /// </remarks>
+        public bool IsRefusedAsTooHeavy => Warning == WarningKind.CannotEstimate;
+
+        /// <summary>
+        /// The reason the node's dry run gave when <see cref="Warning"/> is
+        /// <see cref="WarningKind.ExpectedToFail"/>. Null otherwise.
+        /// </summary>
+        /// <remarks>
         /// It is returned instead of thrown, because it is a warning and not a refusal. The dry run
         /// is made against the chain as it is now, and the chain moves on before the transaction is
         /// included. The user is shown the reason and the price of going on, and decides.
-        /// </summary>
+        /// </remarks>
         public string AbortReason { get; }
 
         // requiredDepositAtoms is passed only by Aggregate. Every other estimate works it out from
         // its own numbers.
         private WalletFeeEstimate(ulong maxGas, ulong maxData, ulong expectedGasBill,
-            ulong expectedEscrowAtoms, ulong expectedRefundAtoms, bool isExact, string abortReason,
-            bool declaresStorageCeiling, ulong? requiredDepositAtoms = null)
+            ulong expectedEscrowAtoms, ulong expectedRefundAtoms, bool isExact, WarningKind warning,
+            string abortReason, bool declaresStorageCeiling, ulong? requiredDepositAtoms = null)
         {
             MaxGas = maxGas;
             MaxData = maxData;
@@ -114,7 +167,9 @@ namespace Poltergeist.Wallet
             ExpectedEscrowAtoms = expectedEscrowAtoms;
             ExpectedRefundAtoms = expectedRefundAtoms;
             IsExact = isExact;
-            AbortReason = abortReason;
+            Warning = warning;
+            // A reason belongs to a predicted failure and to nothing else.
+            AbortReason = warning == WarningKind.ExpectedToFail ? abortReason : null;
             DeclaresStorageCeiling = declaresStorageCeiling;
             RequiredDepositAtoms = requiredDepositAtoms
                 ?? DepositTheChainTakes(declaresStorageCeiling, maxData, expectedEscrowAtoms, expectedRefundAtoms);
@@ -147,7 +202,7 @@ namespace Poltergeist.Wallet
             }
 
             return new WalletFeeEstimate(plan.MaxGas, plan.MaxData, plan.ExpectedGasBill, plan.MaxData, 0,
-                isExact: plan.Exact, abortReason: null, declaresStorageCeiling: true);
+                isExact: plan.Exact, warning: WarningKind.None, abortReason: null, declaresStorageCeiling: true);
         }
 
         /// <summary>Returns the estimate of a VM script.</summary>
@@ -158,15 +213,18 @@ namespace Poltergeist.Wallet
         /// </remarks>
         public static WalletFeeEstimate FromScriptBudget(ulong maxGas, ulong maxData, ulong expectedGasBill)
         {
-            return new WalletFeeEstimate(maxGas, maxData, expectedGasBill, maxData, 0, isExact: false, abortReason: null,
-                declaresStorageCeiling: false);
+            return new WalletFeeEstimate(maxGas, maxData, expectedGasBill, maxData, 0, isExact: false,
+                warning: WarningKind.None, abortReason: null, declaresStorageCeiling: false);
         }
 
-        /// <summary>Returns the same ceilings with the exact numbers of a Tier-2 dry-run.</summary>
+        /// <summary>
+        /// Returns the same ceilings with the exact numbers of a Tier-2 dry-run that completed. The
+        /// node priced the transaction, so there is nothing to warn about.
+        /// </summary>
         public WalletFeeEstimate WithExact(ulong gasBill, ulong escrowAtoms, ulong refundAtoms)
         {
-            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, escrowAtoms, refundAtoms, isExact: true, abortReason: null,
-                DeclaresStorageCeiling);
+            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, escrowAtoms, refundAtoms, isExact: true,
+                warning: WarningKind.None, abortReason: null, DeclaresStorageCeiling);
         }
 
         /// <summary>
@@ -176,8 +234,8 @@ namespace Poltergeist.Wallet
         /// </summary>
         public WalletFeeEstimate WithExpectedBill(ulong gasBill)
         {
-            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false, abortReason: AbortReason,
-                DeclaresStorageCeiling);
+            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false,
+                Warning, AbortReason, DeclaresStorageCeiling);
         }
 
         /// <summary>
@@ -202,7 +260,8 @@ namespace Poltergeist.Wallet
             }
 
             return new WalletFeeEstimate(MaxGas, MaxData, refined.ExpectedGasBill,
-                refined.ExpectedEscrowAtoms, refined.ExpectedRefundAtoms, refined.IsExact, refined.AbortReason, DeclaresStorageCeiling);
+                refined.ExpectedEscrowAtoms, refined.ExpectedRefundAtoms, refined.IsExact, refined.Warning, refined.AbortReason,
+                DeclaresStorageCeiling);
         }
 
         /// <summary>
@@ -223,13 +282,37 @@ namespace Poltergeist.Wallet
             }
 
             return new WalletFeeEstimate(Raise(MaxGas, percent), Raise(MaxData, percent), ExpectedGasBill,
-                ExpectedEscrowAtoms, ExpectedRefundAtoms, IsExact, AbortReason, DeclaresStorageCeiling);
+                ExpectedEscrowAtoms, ExpectedRefundAtoms, IsExact, Warning, AbortReason, DeclaresStorageCeiling);
+        }
+
+        /// <summary>
+        /// Returns the same numbers with <paramref name="maxGas"/> as the gas ceiling. A script
+        /// whose ceiling the node recommended gets it this way, see
+        /// <see cref="WalletFeeEstimator.BuildScriptWithGasAsync"/>.
+        /// </summary>
+        public WalletFeeEstimate WithGasCeiling(ulong maxGas)
+        {
+            return new WalletFeeEstimate(maxGas, MaxData, ExpectedGasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms,
+                IsExact, Warning, AbortReason, DeclaresStorageCeiling);
+        }
+
+        /// <summary>
+        /// Returns the same ceilings with expected numbers that are an upper bound of the
+        /// settlement and not exact. The node priced a copy of the script that is a few bytes
+        /// longer than the one that will be sent, see
+        /// <see cref="WalletFeeEstimator.BuildScriptWithGasAsync"/>. The node priced it, so there
+        /// is nothing to warn about.
+        /// </summary>
+        public WalletFeeEstimate WithUpperBound(ulong gasBill, ulong escrowAtoms, ulong refundAtoms)
+        {
+            return new WalletFeeEstimate(MaxGas, MaxData, gasBill, escrowAtoms, refundAtoms, isExact: false,
+                warning: WarningKind.None, abortReason: null, DeclaresStorageCeiling);
         }
 
         // Adds the percentage. The arithmetic runs wide, because a ceiling near the top of its
         // range would otherwise wrap round to a tiny offer, and the chain would refuse the
         // transaction for an offer far below its bill.
-        private static ulong Raise(ulong value, int percent)
+        internal static ulong Raise(ulong value, int percent)
         {
             var raised = (BigInteger)value * (100 + percent) / 100;
             return raised > ulong.MaxValue ? ulong.MaxValue : (ulong)raised;
@@ -239,8 +322,29 @@ namespace Poltergeist.Wallet
         public WalletFeeEstimate WithAbort(string reason)
         {
             return new WalletFeeEstimate(MaxGas, MaxData, ExpectedGasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false,
+                warning: WarningKind.ExpectedToFail,
                 abortReason: string.IsNullOrEmpty(reason) ? "The transaction would fail on-chain." : reason,
                 DeclaresStorageCeiling);
+        }
+
+        /// <summary>
+        /// Returns the same Tier-1 numbers, marked as a script the node refused to dry-run, see
+        /// <see cref="WarningKind.CannotEstimate"/>.
+        /// </summary>
+        public WalletFeeEstimate WithCannotEstimate()
+        {
+            return new WalletFeeEstimate(MaxGas, MaxData, ExpectedGasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, isExact: false,
+                warning: WarningKind.CannotEstimate, abortReason: null, DeclaresStorageCeiling);
+        }
+
+        /// <summary>
+        /// Returns the same Tier-1 numbers, marked as a script of several operations that no dry
+        /// run of the node priced, see <see cref="WarningKind.FeeNotConfirmed"/>.
+        /// </summary>
+        public WalletFeeEstimate WithFeeNotConfirmed()
+        {
+            return new WalletFeeEstimate(MaxGas, MaxData, ExpectedGasBill, ExpectedEscrowAtoms, ExpectedRefundAtoms, IsExact,
+                warning: WarningKind.FeeNotConfirmed, abortReason: null, DeclaresStorageCeiling);
         }
 
         /// <summary>
@@ -252,8 +356,8 @@ namespace Poltergeist.Wallet
         /// </summary>
         public static WalletFeeEstimate FromDeclaredCeilings(ulong maxGas, ulong maxData)
         {
-            return new WalletFeeEstimate(maxGas, maxData, maxGas, maxData, 0, isExact: false, abortReason: null,
-                declaresStorageCeiling: true);
+            return new WalletFeeEstimate(maxGas, maxData, maxGas, maxData, 0, isExact: false,
+                warning: WarningKind.None, abortReason: null, declaresStorageCeiling: true);
         }
 
         /// <summary>
@@ -264,8 +368,8 @@ namespace Poltergeist.Wallet
         /// </summary>
         public static WalletFeeEstimate FromDeclaredScriptCeiling(ulong maxGas)
         {
-            return new WalletFeeEstimate(maxGas, 0, maxGas, 0, 0, isExact: false, abortReason: null,
-                declaresStorageCeiling: false);
+            return new WalletFeeEstimate(maxGas, 0, maxGas, 0, 0, isExact: false,
+                warning: WarningKind.None, abortReason: null, declaresStorageCeiling: false);
         }
 
         /// <summary>
@@ -273,6 +377,11 @@ namespace Poltergeist.Wallet
         /// when the user selects many NFTs at once. The result is the total the user approves and
         /// has to hold.
         /// </summary>
+        /// <remarks>
+        /// The amounts are summed. Each part was warned about, or not, where it was priced, and the
+        /// total carries the most serious warning of its parts. A part of one NFT that went without
+        /// a dry run therefore adds no warning to a draft whose other parts the node priced.
+        /// </remarks>
         public static WalletFeeEstimate Aggregate(IReadOnlyCollection<WalletFeeEstimate> parts)
         {
             if (parts == null || parts.Count == 0)
@@ -283,6 +392,7 @@ namespace Poltergeist.Wallet
             ulong maxGas = 0, maxData = 0, bill = 0, escrow = 0, refund = 0, requiredDeposit = 0;
             var exact = true;
             var declaresStorageCeiling = true;
+            var warning = WarningKind.None;
             string abortReason = null;
             foreach (var part in parts)
             {
@@ -294,6 +404,12 @@ namespace Poltergeist.Wallet
                 requiredDeposit += part.RequiredDepositAtoms;
                 exact &= part.IsExact;
                 declaresStorageCeiling &= part.DeclaresStorageCeiling;
+                if (part.Warning > warning)
+                {
+                    warning = part.Warning;
+                }
+
+                // The reason shown is the one of the first part the node expects to fail.
                 abortReason ??= part.AbortReason;
             }
 
@@ -301,7 +417,7 @@ namespace Poltergeist.Wallet
             // part of a transfer can create the recipient's balance row, and the last part can
             // delete the sender's. The net of the sums would then hide what the first part needs.
             // So the whole needs the sum of what the parts need.
-            return new WalletFeeEstimate(maxGas, maxData, bill, escrow, refund, exact, abortReason,
+            return new WalletFeeEstimate(maxGas, maxData, bill, escrow, refund, exact, warning, abortReason,
                 declaresStorageCeiling, requiredDeposit);
         }
 
