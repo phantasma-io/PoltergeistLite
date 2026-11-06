@@ -59,6 +59,25 @@ namespace Poltergeist
             return Task.FromResult(false);
         }
 
+        /// <summary>
+        /// Returns the callback of a v5 operation wrapped the way the dispatcher needs it: the first
+        /// answer reaches the dispatcher on the UI thread, which is the dispatch thread, and a later
+        /// answer is dropped. The dispatcher answers the dApp from the callback, and until the
+        /// answer it holds the id of the request (spec §18.2).
+        /// </summary>
+        private Action<T> AnswerOnce<T>(Action<T> done)
+        {
+            var answered = 0;
+            return result =>
+            {
+                if (Interlocked.Exchange(ref answered, 1) != 0)
+                {
+                    return;
+                }
+                RunOnUi(() => done(result));
+            };
+        }
+
         private async Task<(Hash hash, TransactionResult txResult, string error)> SendDraftAsync(WalletTransactionDraft draft, bool refreshBalanceAfterConfirmation = true)
         {
             var ui = Ui;
@@ -794,8 +813,19 @@ namespace Poltergeist
             {
                 async Task AskAuthorizationAsync()
                 {
-                    var result = await PromptAsync($"Give access to dApp \"{dapp}\" to your \"{state.name}\" account?");
-                    WindowActivator.Instance.Restore();
+                    bool result;
+                    try
+                    {
+                        result = await PromptAsync($"Give access to dApp \"{dapp}\" to your \"{state.name}\" account?");
+                        WindowActivator.Instance.Restore();
+                    }
+                    catch (Exception e)
+                    {
+                        // The caller waits for this callback. A prompt that failed answers it as a
+                        // refusal with the reason, so no request stays open.
+                        callback(false, e.Message);
+                        return;
+                    }
                     callback(result, result ? null : "rejected");
                 }
 
@@ -821,6 +851,7 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.Connect(LinkCaller caller, Action<LinkConnectResult> done)
         {
+            done = AnswerOnce(done);
             // Reuse ONLY the shared consent prompt; the v5 session id is owned by the dispatcher, so
             // this path writes NO legacy dappTokens. The internal consent still speaks the legacy
             // contract version (it guards on it); the v5 protocol version was validated upstream.
@@ -832,41 +863,75 @@ namespace Poltergeist
                     return;
                 }
 
-                GetAccount("phantasma", LinkProtocol, (account, accountError) =>
+                try
                 {
-                    if (accountError != null)
+                    GetAccount("phantasma", LinkProtocol, (account, accountError) =>
                     {
-                        done(LinkConnectResult.Fail(MapWalletFailure(accountError), accountError));
-                        return;
-                    }
+                        if (accountError != null)
+                        {
+                            done(LinkConnectResult.Fail(MapWalletFailure(accountError), accountError));
+                            return;
+                        }
 
-                    GetWalletVersion(version =>
-                        done(LinkConnectResult.Ok(ToLinkAccount(account), Name, version, Nexus)));
-                });
+                        GetWalletVersion(version =>
+                            done(LinkConnectResult.Ok(ToLinkAccount(account), Name, version, Nexus)));
+                    });
+                }
+                catch (Exception e)
+                {
+                    done(LinkConnectResult.Fail(LinkFailure.Internal, e.Message));
+                }
             });
         }
 
         void IWalletLinkV5Ops.GetAccount(Action<LinkAccountResult> done)
         {
-            GetAccount("phantasma", LinkProtocol, (account, error) =>
+            done = AnswerOnce(done);
+            try
             {
-                if (error != null)
+                GetAccount("phantasma", LinkProtocol, (account, error) =>
                 {
-                    done(LinkAccountResult.Fail(MapWalletFailure(error), error));
-                    return;
-                }
-                done(LinkAccountResult.Ok(ToLinkAccount(account)));
-            });
+                    if (error != null)
+                    {
+                        done(LinkAccountResult.Fail(MapWalletFailure(error), error));
+                        return;
+                    }
+                    done(LinkAccountResult.Ok(ToLinkAccount(account)));
+                });
+            }
+            catch (Exception e)
+            {
+                done(LinkAccountResult.Fail(LinkFailure.Internal, e.Message));
+            }
         }
 
         void IWalletLinkV5Ops.GetChains(Action<LinkChains> done)
-            => GetNexus(nexus => done(new LinkChains { Nexus = nexus }));
+        {
+            done = AnswerOnce(done);
+            GetNexus(nexus => done(new LinkChains { Nexus = nexus }));
+        }
 
         void IWalletLinkV5Ops.GetWalletInfo(Action<LinkWalletInfo> done)
-            => GetWalletVersion(version =>
+        {
+            done = AnswerOnce(done);
+            GetWalletVersion(version =>
                 GetPeer(rpc => done(new LinkWalletInfo { Name = Name, Version = version, Rpc = rpc })));
+        }
 
         void IWalletLinkV5Ops.SendTransaction(LinkCaller caller, byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSendResult> done)
+        {
+            done = AnswerOnce(done);
+            try
+            {
+                SendTransaction(serializedTx, format, kind, done);
+            }
+            catch (Exception e)
+            {
+                done(LinkSendResult.Fail(LinkFailure.Internal, e.Message));
+            }
+        }
+
+        private void SendTransaction(byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSendResult> done)
         {
             switch (format)
             {
@@ -902,6 +967,19 @@ namespace Poltergeist
         }
 
         void IWalletLinkV5Ops.SignTransaction(LinkCaller caller, byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSignTransactionResult> done)
+        {
+            done = AnswerOnce(done);
+            try
+            {
+                SignTransaction(serializedTx, format, kind, done);
+            }
+            catch (Exception e)
+            {
+                done(LinkSignTransactionResult.Fail(LinkFailure.Internal, e.Message));
+            }
+        }
+
+        private void SignTransaction(byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSignTransactionResult> done)
         {
             switch (format)
             {
@@ -944,6 +1022,7 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.SignMessage(LinkCaller caller, byte[] message, string display, Action<LinkSignMessageResult> done)
         {
+            done = AnswerOnce(done);
             var accountManager = AccountManager.Instance;
             var state = accountManager.CurrentState;
             if (state == null)
@@ -957,31 +1036,39 @@ namespace Poltergeist
             {
                 async Task AskSignMessageAsync()
                 {
-                    // Spec §8 display rule: show the message as UTF-8 when it decodes cleanly,
-                    // otherwise a digest + byte length; the dApp's display hint comes first.
-                    var preview = DescribeMessageForConsent(message);
-                    var shown = string.IsNullOrEmpty(display) ? preview : display + "\n\n" + preview;
-                    var consent = await PromptAsync($"The dApp asks you to sign a message. This is NOT a transaction and cannot move funds.\n\n{shown}");
-                    WindowActivator.Instance.Restore();
-
-                    if (!consent)
+                    try
                     {
-                        done(LinkSignMessageResult.Fail(LinkFailure.UserRejected, "user rejected"));
-                        return;
-                    }
+                        // Spec §8 display rule: show the message as UTF-8 when it decodes cleanly,
+                        // otherwise a digest + byte length; the dApp's display hint comes first.
+                        var preview = DescribeMessageForConsent(message);
+                        var shown = string.IsNullOrEmpty(display) ? preview : display + "\n\n" + preview;
+                        var consent = await PromptAsync($"The dApp asks you to sign a message. This is NOT a transaction and cannot move funds.\n\n{shown}");
+                        WindowActivator.Instance.Restore();
 
-                    // §8 construction: DOMAIN_TAG || random(32, CSPRNG) || message - the domain
-                    // tag makes the signature non-replayable as a transaction, the random comes
-                    // from a cryptographic RNG (the legacy SignData used 4 weak UnityRandom
-                    // bytes, which must never be reused). The signature is a RAW 64-byte
-                    // Ed25519 detached signature so any NaCl stack can verify it against the
-                    // account public key.
-                    var random = LinkSignMessage.GenerateRandom();
-                    var payload = LinkSignMessage.BuildPayload(message, random);
-                    var wif = account.GetWif(accountManager.CurrentPasswordHash);
-                    var keys = PhantasmaKeys.FromWIF(wif);
-                    var signature = Ed25519.Sign(payload, keys.PrivateKey);
-                    done(LinkSignMessageResult.Ok(signature, random));
+                        if (!consent)
+                        {
+                            done(LinkSignMessageResult.Fail(LinkFailure.UserRejected, "user rejected"));
+                            return;
+                        }
+
+                        // §8 construction: DOMAIN_TAG || random(32, CSPRNG) || message - the domain
+                        // tag makes the signature non-replayable as a transaction, the random comes
+                        // from a cryptographic RNG (the legacy SignData used 4 weak UnityRandom
+                        // bytes, which must never be reused). The signature is a RAW 64-byte
+                        // Ed25519 detached signature so any NaCl stack can verify it against the
+                        // account public key.
+                        var random = LinkSignMessage.GenerateRandom();
+                        var payload = LinkSignMessage.BuildPayload(message, random);
+                        var wif = account.GetWif(accountManager.CurrentPasswordHash);
+                        var keys = PhantasmaKeys.FromWIF(wif);
+                        var signature = Ed25519.Sign(payload, keys.PrivateKey);
+                        done(LinkSignMessageResult.Ok(signature, random));
+                    }
+                    catch (Exception e)
+                    {
+                        // The dApp waits for an answer; a failure in the prompt or the signing is it.
+                        done(LinkSignMessageResult.Fail(LinkFailure.Internal, e.Message));
+                    }
                 }
 
                 AskSignMessageAsync().Forget(ex => Log.WriteWarning(ex.ToString()));
@@ -1238,19 +1325,30 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.ConfirmPairing(LinkPairingParams pairing, Action<LinkPairingDecision> done)
         {
+            done = AnswerOnce(done);
             RunOnUi(() =>
             {
                 async Task AskPairingAsync()
                 {
-                    // This approval is the ONLY consent on the one-tap path: right after it the
-                    // deeplink endpoint pushes the connect result to the dApp (spec §15 step 3),
-                    // so the text must state the full grant - account visibility + requests.
-                    // Transactions still get their own confirmation, and the endpoint only
-                    // pushes a session when the pairing meta carries a dApp name.
-                    var name = string.IsNullOrEmpty(pairing.DappName) ? pairing.Topic : pairing.DappName;
-                    var consent = await PromptAsync($"Pair with dApp \"{name}\"?\n\nIt will see your account (address and balances) and will be able to send requests to this wallet via deep links. Transactions will still require your confirmation.");
-                    WindowActivator.Instance.Restore();
-                    done(consent ? LinkPairingDecision.Approve() : LinkPairingDecision.Decline());
+                    try
+                    {
+                        // This approval is the ONLY consent on the one-tap path: right after it the
+                        // deeplink endpoint pushes the connect result to the dApp (spec §15 step 3),
+                        // so the text must state the full grant - account visibility + requests.
+                        // Transactions still get their own confirmation, and the endpoint only
+                        // pushes a session when the pairing meta carries a dApp name.
+                        var name = string.IsNullOrEmpty(pairing.DappName) ? pairing.Topic : pairing.DappName;
+                        var consent = await PromptAsync($"Pair with dApp \"{name}\"?\n\nIt will see your account (address and balances) and will be able to send requests to this wallet via deep links. Transactions will still require your confirmation.");
+                        WindowActivator.Instance.Restore();
+                        done(consent ? LinkPairingDecision.Approve() : LinkPairingDecision.Decline());
+                    }
+                    catch (Exception e)
+                    {
+                        // A pairing the wallet could not ask about is declined, so the endpoint
+                        // drops it and the dApp can offer to pair again.
+                        Log.WriteWarning($"Pairing prompt failed: {e.Message}");
+                        done(LinkPairingDecision.Decline());
+                    }
                 }
 
                 AskPairingAsync().Forget(ex => Log.WriteWarning(ex.ToString()));
@@ -1259,8 +1357,11 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.InvokeScript(string chain, byte[] script, Action<LinkInvokeResult> done)
         {
+            done = AnswerOnce(done);
             InvokeScript(chain, script, 0, (results, error) =>
             {
+                // This callback runs on a thread-pool continuation of the node call; the wrapped
+                // done moves the answer to the dispatch thread.
                 if (results == null)
                 {
                     done(LinkInvokeResult.Fail(MapWalletFailure(error), error));
