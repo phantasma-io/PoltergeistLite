@@ -14,7 +14,8 @@ namespace Poltergeist.Wallet
     /// </summary>
     public sealed class WalletTransactionDraft
     {
-        private WalletTransactionDraft(string description, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] script, IReadOnlyList<byte[]> scripts, TxMsg? carbonTx, byte[] payload, TransferRequest? transferRequest)
+        private WalletTransactionDraft(string description, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] script, IReadOnlyList<byte[]> scripts, TxMsg? carbonTx, byte[] payload, TransferRequest? transferRequest,
+            PhantasmaPhoenix.Protocol.Transaction prebuiltTransaction = null, SignatureKind prebuiltSignatureKind = SignatureKind.Ed25519)
         {
             Description = description ?? string.Empty;
             Chain = chain ?? string.Empty;
@@ -25,6 +26,8 @@ namespace Poltergeist.Wallet
             CarbonTx = carbonTx;
             Payload = payload;
             TransferRequest = transferRequest;
+            PrebuiltTransaction = prebuiltTransaction;
+            PrebuiltSignatureKind = prebuiltSignatureKind;
         }
 
         public string Description { get; }
@@ -47,6 +50,16 @@ namespace Poltergeist.Wallet
         public byte[] Payload { get; }
         public TransferRequest? TransferRequest { get; }
 
+        /// <summary>
+        /// A transaction a dApp built, which the wallet signs as it is (Link v5, spec §9.5): no new
+        /// expiry, no new payload, the dApp's own signatures kept. Null for a draft the wallet built.
+        /// <see cref="Script"/> and <see cref="Payload"/> are those of this transaction.
+        /// </summary>
+        public PhantasmaPhoenix.Protocol.Transaction PrebuiltTransaction { get; }
+
+        /// <summary>The key that signs <see cref="PrebuiltTransaction"/> (spec §9.7).</summary>
+        public SignatureKind PrebuiltSignatureKind { get; }
+
         public bool IsCarbonTransaction => CarbonTx.HasValue;
         public bool HasScripts => Script != null || (Scripts != null && Scripts.Count > 0);
 
@@ -63,6 +76,11 @@ namespace Poltergeist.Wallet
         public static WalletTransactionDraft ForCarbon(string description, TxMsg tx, string chain, WalletFeeEstimate fee, byte[] payload = null)
         {
             return new WalletTransactionDraft(description, chain, fee, ProofOfWork.None, null, null, tx, payload, null);
+        }
+
+        public static WalletTransactionDraft ForPrebuiltTransaction(string description, PhantasmaPhoenix.Protocol.Transaction tx, WalletFeeEstimate fee, SignatureKind signatureKind)
+        {
+            return new WalletTransactionDraft(description, tx.ChainName, fee, ProofOfWork.None, tx.Script, null, null, tx.Payload, null, tx, signatureKind);
         }
     }
 

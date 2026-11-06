@@ -3,6 +3,7 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using PhantasmaPhoenix.Protocol;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
 
 namespace Phantasma.Tests
 {
@@ -113,6 +114,29 @@ namespace Phantasma.Tests
             Assert.NotNull(answer, "The operation answers the dApp.");
             Assert.AreEqual(LinkFailure.Internal, answer.Failure);
             Assert.IsTrue(secondStarted, "The next operation starts at once.");
+        }
+
+        private static string DescribeUnusableDappCarbon(TxMsg txMsg)
+        {
+            var method = ConnectorType.GetMethod("DescribeUnusableDappCarbonTransaction", BindingFlags.NonPublic | BindingFlags.Static);
+            return (string)method.Invoke(null, new object[] { txMsg });
+        }
+
+        // The wallet signs a dApp's transaction as it is (spec §9.5). The send path would stamp an
+        // expiry of zero and plan the gas of an offer of zero, so such a message is refused instead.
+        [Test]
+        public void DescribeUnusableDappCarbonTransaction_NamesTheMissingField()
+        {
+            Assert.NotNull(ConnectorType, "Failed to resolve Poltergeist.WalletConnector from Assembly-CSharp.");
+            Assert.AreEqual("the transaction has no expiry", DescribeUnusableDappCarbon(new TxMsg { expiry = 0, maxGas = 1 }));
+            Assert.AreEqual("the transaction offers no gas", DescribeUnusableDappCarbon(new TxMsg { expiry = 1, maxGas = 0 }));
+        }
+
+        [Test]
+        public void DescribeUnusableDappCarbonTransaction_PassesAPlannedMessage()
+        {
+            Assert.NotNull(ConnectorType, "Failed to resolve Poltergeist.WalletConnector from Assembly-CSharp.");
+            Assert.IsNull(DescribeUnusableDappCarbon(new TxMsg { expiry = 1_700_000_000_000, maxGas = 10_000_000 }));
         }
     }
 }

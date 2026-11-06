@@ -113,6 +113,83 @@ namespace Poltergeist
             ExecuteAsync().Forget(LogTaskException);
         }
 
+        /// <summary>
+        /// Returns the bytes of a transaction a dApp built, with the signature of the key in
+        /// <paramref name="wif"/> added (Link v5, spec §9.5 and §9.7). Nothing else changes: the hash
+        /// stays the dApp's, and the signatures the dApp added stay in front of the new one.
+        /// </summary>
+        internal static byte[] SignPrebuiltTransaction(PhantasmaPhoenix.Protocol.Transaction tx, string wif, SignatureKind kind)
+        {
+            var message = tx.ToByteArray(false);
+            Signature signature;
+            switch (kind)
+            {
+                case SignatureKind.Ed25519:
+                    signature = PhantasmaKeys.FromWIF(wif).Sign(message);
+                    break;
+
+                case SignatureKind.ECDSA:
+                    // The secp256k1 key of the account, the one its Ethereum and BSC addresses
+                    // derive from. The transaction still goes to Phantasma (spec §9.7).
+                    var ethKeys = PhantasmaPhoenix.InteropChains.Legacy.Ethereum.EthereumKey.FromWIF(wif);
+                    signature = new ECDsaSignature(ECDsa.Sign(message, ethKeys.PrivateKey, ECDsaCurve.Secp256k1), ECDsaCurve.Secp256k1);
+                    break;
+
+                default:
+                    throw new ArgumentException($"{kind} signatures are not supported");
+            }
+
+            tx.AddSignature(signature);
+            return tx.ToByteArray(true);
+        }
+
+        /// <summary>
+        /// Signs a transaction a dApp built with the selected account and sends it as it is (Link
+        /// v5, spec §9.5). The callback gets the dApp's hash, or the reason it was not sent.
+        /// </summary>
+        public void SendPrebuiltTransaction(PhantasmaPhoenix.Protocol.Transaction tx, SignatureKind kind, Action<Hash, string> callback)
+        {
+            async Task ExecuteAsync()
+            {
+                try
+                {
+                    var signed = SignPrebuiltTransaction(tx, CurrentWif, kind);
+                    var (sentHash, _, _) = await AsyncPhantasma.FromApi(
+                        (Action<string, string, Hash> onSuccess, Action<EPHANTASMA_SDK_ERROR_TYPE, string> onError) =>
+                            phantasmaApi.SendRawTransaction(
+                                Base16.Encode(signed),
+                                tx.Hash,
+                                onSuccess,
+                                onError,
+                                timeout: WebClient.DefaultTimeout,
+                                retries: NetworkRetryPolicy.Retries),
+                        CancellationToken.None);
+
+                    if (string.IsNullOrEmpty(sentHash))
+                    {
+                        callback(Hash.Null, "Failed to send transaction");
+                        return;
+                    }
+
+                    callback(Hash.Parse(sentHash), null);
+                }
+                catch (PhantasmaRequestException ex)
+                {
+                    RotateRpcOnWebError(ex);
+                    callback(Hash.Null, ex.Message);
+                }
+                catch (Exception ex)
+                {
+                    // Signing can fail before any request goes out. The caller waits for this
+                    // callback, so it is answered here as well.
+                    Log.WriteWarning($"Sending the dApp's transaction failed: {ex}");
+                    callback(Hash.Null, ex.Message);
+                }
+            }
+
+            ExecuteAsync().Forget(LogTaskException);
+        }
+
         public void SignAndSendCarbonTransaction(TxMsg tx, Action<Hash, string> callback)
         {
             async Task ExecuteAsync()

@@ -1006,6 +1006,12 @@ namespace Poltergeist
             switch (format)
             {
                 case LinkTxFormat.Carbon:
+                    var sendRefusal = DescribeUnusableDappCarbon(serializedTx);
+                    if (sendRefusal != null)
+                    {
+                        done(LinkSendResult.Fail(LinkFailure.InvalidTransaction, sendRefusal));
+                        break;
+                    }
                     // Reuse the existing Carbon broadcast path verbatim (no duplicated logic).
                     SignCarbonTransactionAndBroadcast(serializedTx, (hash, error) =>
                     {
@@ -1062,6 +1068,12 @@ namespace Poltergeist
                     if (kind != SignatureKind.Ed25519)
                     {
                         done(LinkSignTransactionResult.Fail(LinkFailure.UnsupportedSignatureKind, "signature kind unsupported"));
+                        return;
+                    }
+                    var signRefusal = DescribeUnusableDappCarbon(serializedTx);
+                    if (signRefusal != null)
+                    {
+                        done(LinkSignTransactionResult.Fail(LinkFailure.InvalidTransaction, signRefusal));
                         return;
                     }
                     SignCarbonTransactionOnly(serializedTx, (signedTx, error) =>
@@ -1268,11 +1280,46 @@ namespace Poltergeist
         }
 
         /// <summary>
+        /// Returns the reason a Carbon transaction a dApp built cannot be signed as it is, or null
+        /// when there is none. The wallet signs a dApp's transaction without changing it (spec
+        /// §9.5). The send path stamps an expiry of zero and plans the gas of an offer of zero, so a
+        /// message that lacks either is refused before the user is asked.
+        /// </summary>
+        internal static string DescribeUnusableDappCarbonTransaction(TxMsg txMsg)
+        {
+            if (txMsg.expiry == 0)
+            {
+                return "the transaction has no expiry";
+            }
+
+            if (txMsg.maxGas == 0)
+            {
+                return "the transaction offers no gas";
+            }
+
+            return null;
+        }
+
+        /// <summary>Reads the message and applies <see cref="DescribeUnusableDappCarbonTransaction"/>.
+        /// A message that does not parse is left to the signing path, which reports it.</summary>
+        private static string DescribeUnusableDappCarbon(byte[] txBytes)
+        {
+            try
+            {
+                return DescribeUnusableDappCarbonTransaction(CarbonBlob.New<TxMsg>(txBytes));
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
         /// Shared v5 path for PREBUILT classic (script-format) transactions: parse, describe the
-        /// embedded script, ask consent, sign with the REQUESTED key kind (the legacy broadcast
-        /// path ignored the kind - v5 fixes that), then either return the signed bytes or
-        /// broadcast them via sendRawTransaction. Proof-of-work on a prebuilt transaction is the
-        /// builder's job (spec §9.5).
+        /// embedded script, ask consent, sign the dApp's bytes as they are with the REQUESTED key
+        /// kind (spec §9.5, §9.7), then either return the signed bytes or send them through the
+        /// wallet's send flow, which asks for the password and shows the result. Proof-of-work on a
+        /// prebuilt transaction is the builder's job (spec §9.5).
         /// </summary>
         private void SignPrebuiltScriptTransaction(byte[] serializedTx, SignatureKind kind, bool broadcast, Action<byte[], Hash, string> callback)
         {
@@ -1299,6 +1346,12 @@ namespace Poltergeist
                 return;
             }
 
+            if (kind != SignatureKind.Ed25519 && kind != SignatureKind.ECDSA)
+            {
+                callback(null, Hash.Null, "signature kind unsupported");
+                return;
+            }
+
             var account = accountManager.CurrentAccount;
 
             RunOnUi(() =>
@@ -1322,11 +1375,11 @@ namespace Poltergeist
                             return;
                         }
 
-                        // Wallet-side broadcast (Ed25519) goes through the wallet's native send
-                        // flow - the explicit Send dialog plus on-chain confirmation, like the
-                        // carbon and legacy send paths - instead of a silent direct broadcast.
-                        // Sign-only and the rare non-Ed25519 broadcast keep the inline path below.
-                        if (broadcast && kind == SignatureKind.Ed25519)
+                        // A send goes through the wallet's send flow: the fee, the warning of the
+                        // dry run, the password prompt, the progress and the on-chain confirmation,
+                        // like a transaction the wallet built. The draft carries the dApp's
+                        // transaction, so the flow signs it as it is and the dApp's hash holds.
+                        if (broadcast)
                         {
                             var sendUi = Ui;
                             if (sendUi == null)
@@ -1337,8 +1390,7 @@ namespace Poltergeist
                             }
 
                             var fee = await QuoteDappScriptAsync(accountManager, tx.ChainName, tx.Script, tx.Payload);
-                            var draft = WalletTransactionDraft.ForSingleScript(description, tx.Script, tx.ChainName,
-                                fee, ProofOfWork.None, tx.Payload);
+                            var draft = WalletTransactionDraft.ForPrebuiltTransaction(description, tx, fee, kind);
                             var (routedHash, _, routedError) = await sendUi.SendTransactionDraftAsync(draft);
                             WindowActivator.Instance.Restore();
                             if (routedHash == Hash.Null && string.IsNullOrEmpty(routedError))
@@ -1351,56 +1403,10 @@ namespace Poltergeist
                             return;
                         }
 
+                        // Sign only: the dApp sends the bytes itself.
                         WindowActivator.Instance.Restore();
-                        var msg = tx.ToByteArray(false);
                         var wif = account.GetWif(accountManager.CurrentPasswordHash);
-                        PhantasmaPhoenix.Cryptography.Signature signature;
-                        switch (kind)
-                        {
-                            case SignatureKind.Ed25519:
-                                signature = PhantasmaKeys.FromWIF(wif).Sign(msg);
-                                break;
-
-                            case SignatureKind.ECDSA:
-                                var ethKeys = PhantasmaPhoenix.InteropChains.Legacy.Ethereum.EthereumKey.FromWIF(wif);
-                                var signatureBytes = ECDsa.Sign(msg, ethKeys.PrivateKey, ECDsaCurve.Secp256k1);
-                                signature = new ECDsaSignature(signatureBytes, ECDsaCurve.Secp256k1);
-                                break;
-
-                            default:
-                                callback(null, Hash.Null, "signature kind unsupported");
-                                return;
-                        }
-                        tx.AddSignature(signature);
-                        var signedTx = tx.ToByteArray(true);
-
-                        if (!broadcast)
-                        {
-                            callback(signedTx, Hash.Null, "");
-                            return;
-                        }
-
-                        // Broadcast via the house async adapter over the coroutine API (the
-                        // same AsyncPhantasma.FromApi pattern every modern RPC call uses);
-                        // request failures surface as PhantasmaRequestException below.
-                        var (sentHash, _, _) = await AsyncPhantasma.FromApi(
-                            (Action<string, string, Hash> onSuccess, Action<EPHANTASMA_SDK_ERROR_TYPE, string> onError) =>
-                                accountManager.phantasmaApi.SendRawTransaction(
-                                    Base16.Encode(signedTx), tx.Hash, onSuccess, onError),
-                            CancellationToken.None);
-                        if (string.IsNullOrEmpty(sentHash))
-                        {
-                            callback(null, Hash.Null, "transaction was not broadcast");
-                            return;
-                        }
-                        callback(signedTx, Hash.Parse(sentHash), "");
-                    }
-                    catch (PhantasmaRequestException e)
-                    {
-                        // The tx was signed but the node refused/failed the broadcast; this is
-                        // an RPC failure, not a malformed transaction.
-                        PushMessage("WalletLink", $"Transaction broadcast failed.\nDetails: {e.Message}", MessageKind.Error);
-                        callback(null, Hash.Null, "transaction was not broadcast");
+                        callback(AccountManager.SignPrebuiltTransaction(tx, wif, kind), Hash.Null, "");
                     }
                     catch (Exception e)
                     {

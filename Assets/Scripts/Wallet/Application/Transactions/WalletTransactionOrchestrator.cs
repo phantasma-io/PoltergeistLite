@@ -131,6 +131,11 @@ namespace Poltergeist.Wallet
                     return await SendCarbonAsync(accountManager, draft, refreshBalanceAfterConfirmation);
                 }
 
+                if (draft.PrebuiltTransaction != null)
+                {
+                    return await SendPrebuiltAsync(accountManager, draft, refreshBalanceAfterConfirmation);
+                }
+
                 if (scripts.Count > 1)
                 {
                     return await SendMultipleScriptsAsync(accountManager, draft, scripts, refreshBalanceAfterConfirmation);
@@ -415,6 +420,23 @@ namespace Poltergeist.Wallet
             var errorText = string.IsNullOrEmpty(sendResult.error) ? "Error sending transaction." : sendResult.error;
             await _ui.ShowErrorAsync(errorText);
             return (Hash.Null, null, errorText);
+        }
+
+        // A transaction a dApp built goes out as it is: the account's signature is added to the
+        // dApp's bytes and nothing else changes (Link v5, spec §9.5). The dialogs before this point
+        // are the same as for a transaction the wallet built.
+        private async Task<(Hash hash, TransactionResult txResult, string error)> SendPrebuiltAsync(AccountManager accountManager, WalletTransactionDraft draft, bool refreshBalanceAfterConfirmation)
+        {
+            var tcs = new TaskCompletionSource<(Hash hash, string error)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            accountManager.SendPrebuiltTransaction(draft.PrebuiltTransaction, draft.PrebuiltSignatureKind, (hash, error) => tcs.TrySetResult((hash, error)));
+            var sendResult = await tcs.Task;
+            if (string.IsNullOrEmpty(sendResult.error))
+            {
+                return await _ui.ShowConfirmationAsync(sendResult.hash, refreshBalanceAfterConfirmation);
+            }
+
+            await _ui.ShowErrorAsync(sendResult.error);
+            return (Hash.Null, null, sendResult.error);
         }
 
         private static Task<(Hash hash, string error)> SignAndSendTransactionAsync(AccountManager accountManager, string chain, byte[] script, byte[] payload)
