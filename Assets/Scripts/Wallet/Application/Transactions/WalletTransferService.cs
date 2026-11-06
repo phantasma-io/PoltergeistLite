@@ -26,6 +26,20 @@ namespace Poltergeist.Wallet
             _feeRequirement = feeRequirement ?? throw new ArgumentNullException(nameof(feeRequirement));
         }
 
+        /// <summary>
+        /// Returns true if a native transfer can carry <paramref name="amount"/>.
+        /// </summary>
+        /// <remarks>
+        /// A native transfer holds the amount in a 64-bit field, and the chain reads that field as
+        /// a signed number. It refuses 2^63 atoms or more, after the gas of the transfer is charged.
+        /// For a token with 18 decimals that is 9.2234 tokens. A larger amount goes as a VM script,
+        /// which the chain accepts for any amount.
+        /// </remarks>
+        internal static bool FitsNativeTransfer(BigInteger amount)
+        {
+            return amount > 0 && amount <= long.MaxValue;
+        }
+
         public ValidationResult<BigInteger, BigInteger> GetFungibleAvailability(string symbol)
         {
             var accountManager = _accountProvider();
@@ -73,14 +87,17 @@ namespace Poltergeist.Wallet
             // WalletFeeRequirement.DescribeMissingFuel.
             var chain = DomainSettings.RootChainName;
 
-            if (!accountManager.Settings.useVmTransactions)
+            var native = !accountManager.Settings.useVmTransactions;
+            if (native && !FitsNativeTransfer(bigIntAmount))
             {
-                if (bigIntAmount < 0 || bigIntAmount > ulong.MaxValue)
-                {
-                    Log.WriteWarning($"Scriptless transfer blocked for {symbol}: amount {bigIntAmount} exceeds UInt64 range.");
-                    return WalletTransactionDraftResult.Fail("Scriptless transactions can't transfer this amount. Enable VM transactions in Developer settings and try again.");
-                }
+                // A native transfer cannot carry this amount, see FitsNativeTransfer. It goes as the
+                // VM script below, which the chain accepts for any amount.
+                Log.Write($"Transfer of {symbol} goes as a VM script: amount {bigIntAmount} is above what a native transfer carries.");
+                native = false;
+            }
 
+            if (native)
+            {
                 try
                 {
                     var tokenCarbonId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform);

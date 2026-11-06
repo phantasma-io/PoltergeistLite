@@ -668,6 +668,24 @@ namespace Phantasma.Tests
             Assert.IsNull(DescribeSendWarning(estimate));
         }
 
+        // A native transfer holds its amount in a 64-bit field that the chain reads as a signed
+        // number, so 2^63 atoms or more go as a VM script. For a token with 18 decimals that is
+        // 9.2234 tokens, an amount users send.
+        [Test]
+        public void NativeTransfer_CarriesAmountsUpToTheSignedLimit()
+        {
+            var fits = FindType("Poltergeist.Wallet.WalletTransferService")
+                .GetMethod("FitsNativeTransfer", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(fits, "Failed to find WalletTransferService.FitsNativeTransfer.");
+            bool Fits(BigInteger amount) => (bool)fits.Invoke(null, new object[] { amount });
+
+            Assert.IsTrue(Fits(1));
+            Assert.IsTrue(Fits(long.MaxValue));
+            Assert.IsFalse(Fits(new BigInteger(long.MaxValue) + 1), "the chain refuses 2^63 atoms in a native transfer");
+            Assert.IsFalse(Fits(ulong.MaxValue));
+            Assert.IsFalse(Fits(0));
+        }
+
         // The payload field of a transaction holds 255 bytes. A node running the current rules
         // rejects a longer one, and an older node cuts it, which mines something the user never
         // signed. Pricing a cut payload hid both cases. The wallet refuses instead.
