@@ -134,7 +134,7 @@ namespace Poltergeist.Wallet
                 return await BuildScriptlessFungibleBurnDraftAsync(symbol, burnAmount, target, accountManager, decimals);
             }
 
-            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+            var (script, fee) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                 accountManager.Settings.nexusName,
                 DomainSettings.RootChainName,
                 null,
@@ -147,7 +147,7 @@ namespace Poltergeist.Wallet
                     sb.SpendGas(target);
                     return sb.EndScript();
                 },
-                parameters: WalletFeeEstimator.ForScriptStorage(BurnFungibleScriptStorageQuanta),
+                parameters: WalletScriptFeeEstimator.ForScriptStorage(BurnFungibleScriptStorageQuanta),
                 // Burning KCAL takes it from the same balance that pays the gas.
                 fuelMoved: string.Equals(symbol, DomainSettings.FuelTokenSymbol, StringComparison.OrdinalIgnoreCase) ? burnAmount : BigInteger.Zero);
 
@@ -178,7 +178,7 @@ namespace Poltergeist.Wallet
                 // out of the message. It counts both rows a burn can write as new, which is the
                 // reading that costs more. That covers the first burn of a token. A later burn
                 // costs less, and the chain returns the difference.
-                var fee = await accountManager.FeeEstimator.EstimateCarbonAsync(tx);
+                var fee = await accountManager.CarbonFeeEstimator.EstimateCarbonAsync(tx);
                 tx.maxGas = fee.MaxGas;
                 tx.maxData = fee.MaxData;
 
@@ -246,13 +246,13 @@ namespace Poltergeist.Wallet
                 // every item, in size, in work units, in events and in the rows it frees. One script
                 // without a limit would outgrow the fee estimate made for it.
                 var groups = await _nftBuilder.PriceInGroupsAsync(ids,
-                    chunk => accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                    chunk => accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                         accountManager.Settings.nexusName,
                         DomainSettings.RootChainName,
                         null,
                         target.GetPublicKey(),
                         (gasPrice, gasLimit) => _nftBuilder.BuildBurnScript(symbol, chunk, target, gasPrice, gasLimit),
-                        parameters: WalletFeeEstimator.ForScriptStorage(NftBurnScriptStorageQuanta(chunk.Count)),
+                        parameters: WalletScriptFeeEstimator.ForScriptStorage(NftBurnScriptStorageQuanta(chunk.Count)),
                         operationCount: chunk.Count),
                     priced => priced.Estimate.IsRefusedAsTooHeavy);
 
@@ -307,7 +307,7 @@ namespace Poltergeist.Wallet
                     // The node prices this burn. Burning an NFT gives the owner back everything
                     // it holds, and the chain charges for each returned asset. The message does
                     // not say what the NFT holds, so that has to be read from the chain.
-                    var fee = await accountManager.FeeEstimator.EstimateNftBurnAsync(tx, accountManager.SigningKeys);
+                    var fee = await accountManager.CarbonFeeEstimator.EstimateNftBurnAsync(tx, accountManager.SigningKeys);
                     tx.maxGas = fee.MaxGas;
                     tx.maxData = fee.MaxData;
 
@@ -341,7 +341,7 @@ namespace Poltergeist.Wallet
                 // The node prices this batch as well. The planner splits it and prices every burn
                 // call with the chain's own formula for a burn, so the batch is not budgeted as a
                 // script. Each NFT in the batch is read for what it holds.
-                var multiFee = await accountManager.FeeEstimator.EstimateNftBurnAsync(multiTx, accountManager.SigningKeys);
+                var multiFee = await accountManager.CarbonFeeEstimator.EstimateNftBurnAsync(multiTx, accountManager.SigningKeys);
                 multiTx.maxGas = multiFee.MaxGas;
                 multiTx.maxData = multiFee.MaxData;
 

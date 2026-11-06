@@ -499,7 +499,7 @@ namespace Poltergeist
 
             // A payload the transaction cannot carry is refused here, before the user is asked
             // anything. The wallet cannot shorten it, because the sender signs the payload.
-            var oversizedPayload = WalletFeeEstimator.DescribeOversizedPayload(payload);
+            var oversizedPayload = WalletFeeDryRun.DescribeOversizedPayload(payload);
             if (oversizedPayload != null)
             {
                 callback(Hash.Null, oversizedPayload);
@@ -568,7 +568,7 @@ namespace Poltergeist
             try
             {
                 var signer = Address.Parse(accountManager.CurrentState.address);
-                return await accountManager.FeeEstimator.EstimateDappScriptAsync(
+                return await accountManager.DappFeeEstimator.EstimateDappScriptAsync(
                     accountManager.Settings.nexusName, chain, script, payload, signer.GetPublicKey());
             }
             catch (Exception ex)
@@ -583,7 +583,7 @@ namespace Poltergeist
         {
             try
             {
-                return await accountManager.FeeEstimator.EstimateDappCarbonAsync(txMsg);
+                return await accountManager.DappFeeEstimator.EstimateDappCarbonAsync(txMsg);
             }
             catch (Exception ex)
             {
@@ -1092,7 +1092,7 @@ namespace Poltergeist
                 return $"nexus mismatch: transaction nexus '{tx.NexusName}' does not match wallet nexus '{walletNexus}'";
             }
 
-            return WalletFeeEstimator.DescribeOversizedPayload(tx.Payload);
+            return WalletFeeDryRun.DescribeOversizedPayload(tx.Payload);
         }
 
         private void SignPrebuiltScriptTransaction(byte[] serializedTx, SignatureKind kind, bool broadcast, Action<byte[], Hash, string> callback)

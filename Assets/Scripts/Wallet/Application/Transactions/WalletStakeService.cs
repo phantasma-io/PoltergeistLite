@@ -180,7 +180,7 @@ namespace Poltergeist.Wallet
             var address = Address.Parse(state.address);
             var decimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
 
-            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+            var (script, fee) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                 accountManager.Settings.nexusName,
                 DomainSettings.RootChainName,
                 null,
@@ -220,7 +220,7 @@ namespace Poltergeist.Wallet
             var decimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
             var address = Address.Parse(state.address);
 
-            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+            var (script, fee) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                 accountManager.Settings.nexusName,
                 DomainSettings.RootChainName,
                 null,
@@ -258,7 +258,7 @@ namespace Poltergeist.Wallet
             }
 
             var address = Address.Parse(state.address);
-            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+            var (script, fee) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                 accountManager.Settings.nexusName,
                 DomainSettings.RootChainName,
                 null,
@@ -298,7 +298,7 @@ namespace Poltergeist.Wallet
 
             var address = Address.Parse(state.address);
 
-            var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+            var (script, fee) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                 accountManager.Settings.nexusName,
                 DomainSettings.RootChainName,
                 null,

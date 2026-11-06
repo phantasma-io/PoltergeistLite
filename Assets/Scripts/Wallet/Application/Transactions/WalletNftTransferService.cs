@@ -74,7 +74,7 @@ namespace Poltergeist.Wallet
                     };
                 }
 
-                var fee = await accountManager.FeeEstimator.EstimateCarbonAsync(tx);
+                var fee = await accountManager.CarbonFeeEstimator.EstimateCarbonAsync(tx);
                 tx.maxGas = fee.MaxGas;
                 tx.maxData = fee.MaxData;
 
@@ -174,13 +174,13 @@ namespace Poltergeist.Wallet
                 // storage: every item moves one lookup row, and one more row is counted for a
                 // balance row the recipient may not have yet.
                 var groups = await _nftBuilder.PriceInGroupsAsync(ids,
-                    chunk => accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                    chunk => accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                         accountManager.Settings.nexusName,
                         DomainSettings.RootChainName,
                         null,
                         source.GetPublicKey(),
                         (gasPrice, gasLimit) => _nftBuilder.BuildTransferScript(symbol, source, destination, chunk, gasPrice, gasLimit),
-                        parameters: WalletFeeEstimator.ForScriptStorage((uint)(chunk.Count + 1)),
+                        parameters: WalletScriptFeeEstimator.ForScriptStorage((uint)(chunk.Count + 1)),
                         operationCount: chunk.Count),
                     priced => priced.Estimate.IsRefusedAsTooHeavy);
 

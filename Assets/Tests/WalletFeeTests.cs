@@ -16,9 +16,10 @@ using System.Threading.Tasks;
 namespace Phantasma.Tests
 {
     /// <summary>
-    /// Runs the fee code of the wallet, which is WalletGasConfigProvider and WalletFeeEstimator,
-    /// against a fixed gas config of a chain on gas model v2. No network is involved.
-    /// The estimator lives in Assembly-CSharp, and a test assembly cannot reference that one. The
+    /// Runs the fee code of the wallet, which is WalletGasConfigProvider, WalletFeeDryRun and the
+    /// three estimators built on it, against a fixed gas config of a chain on gas model v2. No
+    /// network is involved.
+    /// The estimators live in Assembly-CSharp, and a test assembly cannot reference that one. The
     /// objects are therefore created and called through reflection, the same way
     /// CarbonDescriptionUtilsTests does it. The SDK types, such as TxMsg and GasConfig, are used
     /// directly.
@@ -84,7 +85,10 @@ namespace Phantasma.Tests
         }
 
         private static Type ProviderType => FindType("Poltergeist.WalletGasConfigProvider");
-        private static Type EstimatorType => FindType("Poltergeist.Wallet.WalletFeeEstimator");
+        private static Type DryRunType => FindType("Poltergeist.Wallet.WalletFeeDryRun");
+        private static Type CarbonEstimatorType => FindType("Poltergeist.Wallet.WalletCarbonFeeEstimator");
+        private static Type ScriptEstimatorType => FindType("Poltergeist.Wallet.WalletScriptFeeEstimator");
+        private static Type DappEstimatorType => FindType("Poltergeist.Wallet.WalletDappFeeEstimator");
 
         /// <summary>Provider over a canned fetch and a controllable clock; no network involved.</summary>
         private static object MakeProvider(Func<Task<GasConfigResult>> fetch, Func<DateTime> clock)
@@ -93,16 +97,29 @@ namespace Phantasma.Tests
             return ctor.Invoke(new object[] { null, fetch, clock });
         }
 
-        private static object MakeEstimator(object provider, string walletIdentifier,
+        /// <summary>The three fee estimators of the wallet over one shared dry run.</summary>
+        private sealed class Estimators
+        {
+            public object Carbon;
+            public object Script;
+            public object Dapp;
+        }
+
+        /// <summary>Builds the fee estimators the way AccountManager builds them.</summary>
+        private static Estimators MakeEstimator(object provider, string walletIdentifier,
             Func<string, Task<EstimateTransactionResult>> tier2, int offerMarginPercent = 0, BigInteger? availableFuel = null)
         {
-            var ctor = EstimatorType.GetConstructors().Single();
+            var dryRun = DryRunType.GetConstructors().Single()
+                .Invoke(new object[] { provider, null, (Func<string>)(() => walletIdentifier), tier2 });
+            Func<int> margin = () => offerMarginPercent;
             // Without a balance the estimator asks the node nothing about a script's ceiling.
             var fuel = availableFuel.HasValue ? (Func<BigInteger>)(() => availableFuel.Value) : null;
-            return ctor.Invoke(new object[]
+            return new Estimators
             {
-                provider, null, (Func<string>)(() => walletIdentifier), tier2, (Func<int>)(() => offerMarginPercent), fuel
-            });
+                Carbon = CarbonEstimatorType.GetConstructors().Single().Invoke(new object[] { dryRun, margin }),
+                Script = ScriptEstimatorType.GetConstructors().Single().Invoke(new object[] { dryRun, margin, fuel }),
+                Dapp = DappEstimatorType.GetConstructors().Single().Invoke(new object[] { dryRun })
+            };
         }
 
         private static object DefaultProvider()
@@ -148,24 +165,24 @@ namespace Phantasma.Tests
             return estimateType.GetMethod("Aggregate").Invoke(null, new object[] { list });
         }
 
-        private static object EstimateCarbon(object estimator, TxMsg tx, FeePlanOptions options = null)
+        private static object EstimateCarbon(Estimators estimator, TxMsg tx, FeePlanOptions options = null)
         {
-            var method = EstimatorType.GetMethod("EstimateCarbonAsync");
-            return AwaitEstimate(method.Invoke(estimator, new object[] { tx, options }));
+            var method = CarbonEstimatorType.GetMethod("EstimateCarbonAsync");
+            return AwaitEstimate(method.Invoke(estimator.Carbon, new object[] { tx, options }));
         }
 
         /// <summary>Returns the placeholder signatures the estimator builds for its Tier-2 dry-run.</summary>
         private static Witness[] DummyWitnesses(TxMsg tx)
         {
-            var method = EstimatorType.GetMethod("DummyWitnessesFor", BindingFlags.NonPublic | BindingFlags.Static);
+            var method = DryRunType.GetMethod("DummyWitnessesFor", BindingFlags.NonPublic | BindingFlags.Static);
             return (Witness[])method.Invoke(null, new object[] { tx });
         }
 
-        private static object EstimateScript(object estimator, byte[] script, byte[] payload, byte[] gasFrom,
+        private static object EstimateScript(Estimators estimator, byte[] script, byte[] payload, byte[] gasFrom,
             NativeFeeKind kind = NativeFeeKind.Script, NativeFeeParams p = null)
         {
-            var method = EstimatorType.GetMethod("EstimateScriptAsync");
-            return AwaitEstimate(method.Invoke(estimator, new object[] { "testnet", "main", script, payload, gasFrom, kind, p }));
+            var method = ScriptEstimatorType.GetMethod("EstimateScriptAsync");
+            return AwaitEstimate(method.Invoke(estimator.Script, new object[] { "testnet", "main", script, payload, gasFrom, kind, p }));
         }
 
         private static Type RequirementType => FindType("Poltergeist.Wallet.WalletFeeRequirement");
@@ -376,8 +393,8 @@ namespace Phantasma.Tests
                 return new byte[16 + limit.ToByteArray().Length];
             };
 
-            var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
-            var task = (Task)method.Invoke(estimator, new object[]
+            var method = ScriptEstimatorType.GetMethod("BuildScriptWithGasAsync");
+            var task = (Task)method.Invoke(estimator.Script, new object[]
             {
                 "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null, BigInteger.Zero, 1
             });
@@ -641,8 +658,8 @@ namespace Phantasma.Tests
 
             var dappQuote = Assert.Throws<ArgumentException>(() =>
             {
-                var method = EstimatorType.GetMethod("EstimateDappScriptAsync");
-                AwaitEstimate(method.Invoke(estimator, new object[] { "testnet", "main", script, tooLong, null }));
+                var method = DappEstimatorType.GetMethod("EstimateDappScriptAsync");
+                AwaitEstimate(method.Invoke(estimator.Dapp, new object[] { "testnet", "main", script, tooLong, null }));
             });
             StringAssert.Contains("255", dappQuote.Message, "a dapp transaction is refused the same way");
         }
@@ -690,7 +707,7 @@ namespace Phantasma.Tests
             var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", tier2);
             var payer = PhantasmaKeys.Generate();
 
-            var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
+            var method = ScriptEstimatorType.GetMethod("BuildScriptWithGasAsync");
             Func<BigInteger, BigInteger, byte[]> buildScript = (price, limit) =>
             {
                 var sb = new ScriptBuilder();
@@ -700,7 +717,7 @@ namespace Phantasma.Tests
                 return sb.EndScript();
             };
 
-            var task = (Task)method.Invoke(estimator, new object[]
+            var task = (Task)method.Invoke(estimator.Script, new object[]
             {
                 "testnet", "main", null, payer.Address.GetPublicKey(), buildScript, NativeFeeKind.Script, null, BigInteger.Zero, 1
             });
@@ -808,8 +825,8 @@ namespace Phantasma.Tests
                 return new byte[16 + limit.ToByteArray().Length];
             };
 
-            var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
-            var task = (Task)method.Invoke(estimator, new object[]
+            var method = ScriptEstimatorType.GetMethod("BuildScriptWithGasAsync");
+            var task = (Task)method.Invoke(estimator.Script, new object[]
             {
                 "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null, BigInteger.Zero, 1
             });
@@ -818,7 +835,7 @@ namespace Phantasma.Tests
             var estimate = result.GetType().GetField("Item2").GetValue(result);
 
             var plain = MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2);
-            var plainTask = (Task)method.Invoke(plain, new object[]
+            var plainTask = (Task)method.Invoke(plain.Script, new object[]
             {
                 "testnet", "main", null, null, buildScript, NativeFeeKind.Script, null, BigInteger.Zero, 1
             });
@@ -870,7 +887,7 @@ namespace Phantasma.Tests
         /// dry runs are attempted. Returns the gas limits the script was built with, in order, and
         /// the estimate.
         /// </summary>
-        private static (System.Collections.Generic.List<BigInteger> limits, object estimate) BuildTransferScript(object estimator, BigInteger fuelMoved = default, int operationCount = 1)
+        private static (System.Collections.Generic.List<BigInteger> limits, object estimate) BuildTransferScript(Estimators estimator, BigInteger fuelMoved = default, int operationCount = 1)
         {
             var payer = PhantasmaKeys.Generate();
             var limits = new System.Collections.Generic.List<BigInteger>();
@@ -884,8 +901,8 @@ namespace Phantasma.Tests
                 return sb.EndScript();
             };
 
-            var method = EstimatorType.GetMethod("BuildScriptWithGasAsync");
-            var task = (Task)method.Invoke(estimator, new object[]
+            var method = ScriptEstimatorType.GetMethod("BuildScriptWithGasAsync");
+            var task = (Task)method.Invoke(estimator.Script, new object[]
             {
                 "testnet", "main", null, payer.Address.GetPublicKey(), buildScript, NativeFeeKind.Script, null, fuelMoved, operationCount
             });
@@ -1019,7 +1036,7 @@ namespace Phantasma.Tests
             Assert.AreEqual(1, envelopes.Count, "the node is asked once, about the question");
             var question = envelopes[0].msg;
             var script = ((TxMsgPhantasma)question.msg).script;
-            var readCeiling = EstimatorType.GetMethod("TryReadScriptGasCeiling", BindingFlags.NonPublic | BindingFlags.Static);
+            var readCeiling = DryRunType.GetMethod("TryReadScriptGasCeiling", BindingFlags.NonPublic | BindingFlags.Static);
             var arguments = new object[] { script, 0UL };
             Assert.IsTrue((bool)readCeiling.Invoke(null, arguments), "the question's script declares a ceiling");
             Assert.AreEqual(PayerBalance, question.maxGas, "the question offers the payer's whole balance");
@@ -1194,8 +1211,8 @@ namespace Phantasma.Tests
             sb.SpendGas(payer.Address);
 
             var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", TooHeavyNode);
-            var estimate = AwaitEstimate(EstimatorType.GetMethod("EstimateDappScriptAsync")
-                .Invoke(estimator, new object[] { "testnet", "main", sb.EndScript(), null, payer.Address.GetPublicKey() }));
+            var estimate = AwaitEstimate(DappEstimatorType.GetMethod("EstimateDappScriptAsync")
+                .Invoke(estimator.Dapp, new object[] { "testnet", "main", sb.EndScript(), null, payer.Address.GetPublicKey() }));
 
             Assert.AreEqual("CannotEstimate", WarningOf(estimate));
         }

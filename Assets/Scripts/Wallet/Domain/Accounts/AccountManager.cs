@@ -37,8 +37,14 @@ namespace Poltergeist
         /// <summary>Chain fee parameters, cached per RPC endpoint; every estimate reads them from here.</summary>
         public WalletGasConfigProvider GasConfigProvider { get; private set; }
 
-        /// <summary>The single fee estimator every transaction builder prices through.</summary>
-        public WalletFeeEstimator FeeEstimator { get; private set; }
+        /// <summary>Prices the Carbon transactions the wallet builds itself.</summary>
+        public WalletCarbonFeeEstimator CarbonFeeEstimator { get; private set; }
+
+        /// <summary>Builds and prices the VM scripts the wallet sends itself.</summary>
+        public WalletScriptFeeEstimator ScriptFeeEstimator { get; private set; }
+
+        /// <summary>Quotes the transactions a dapp sends through Phantasma Link.</summary>
+        public WalletDappFeeEstimator DappFeeEstimator { get; private set; }
 
         public List<Account> Accounts { get; private set; }
         public bool AccountsAreReadyToBeUsed = false;
@@ -220,9 +226,12 @@ namespace Poltergeist
             // Built before RpcHealth. UpdateAPIs clears the cached gas config, and RpcHealth is
             // what calls UpdateAPIs when it moves to another endpoint.
             GasConfigProvider = new WalletGasConfigProvider(() => phantasmaApi);
-            FeeEstimator = new WalletFeeEstimator(GasConfigProvider, () => phantasmaApi, () => WalletIdentifier,
-                offerMarginPercent: () => Settings.feeOfferMarginPercent,
-                availableFuel: () => CurrentState?.GetAvailableAmount(DomainSettings.FuelTokenSymbol) ?? BigInteger.Zero);
+            // The three estimators share one dry run, and so one gas config and one node client.
+            var feeDryRun = new WalletFeeDryRun(GasConfigProvider, () => phantasmaApi, () => WalletIdentifier);
+            CarbonFeeEstimator = new WalletCarbonFeeEstimator(feeDryRun, () => Settings.feeOfferMarginPercent);
+            ScriptFeeEstimator = new WalletScriptFeeEstimator(feeDryRun, () => Settings.feeOfferMarginPercent,
+                () => CurrentState?.GetAvailableAmount(DomainSettings.FuelTokenSymbol) ?? BigInteger.Zero);
+            DappFeeEstimator = new WalletDappFeeEstimator(feeDryRun);
             _rpcHealth = new RpcHealth(() => Settings, () => UpdateAPIs());
             Settings = WalletRuntime.GetSettings();
 

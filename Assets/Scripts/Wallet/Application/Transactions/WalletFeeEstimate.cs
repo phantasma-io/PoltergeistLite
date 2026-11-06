@@ -17,7 +17,7 @@ namespace Poltergeist.Wallet
     /// The ceilings of a Carbon transaction come from Tier-1. When the node's Tier-2 dry-run was
     /// reachable, it sharpens the expected numbers (<see cref="IsExact"/>) and never those
     /// ceilings. The gas ceiling of a script the wallet builds comes from the node, see
-    /// <see cref="WalletFeeEstimator.BuildScriptWithGasAsync"/>.
+    /// <see cref="WalletScriptFeeEstimator.BuildScriptWithGasAsync"/>.
     /// </remarks>
     public sealed class WalletFeeEstimate
     {
@@ -288,7 +288,7 @@ namespace Poltergeist.Wallet
         /// <summary>
         /// Returns the same numbers with <paramref name="maxGas"/> as the gas ceiling. A script
         /// whose ceiling the node recommended gets it this way, see
-        /// <see cref="WalletFeeEstimator.BuildScriptWithGasAsync"/>.
+        /// <see cref="WalletScriptFeeEstimator.BuildScriptWithGasAsync"/>.
         /// </summary>
         public WalletFeeEstimate WithGasCeiling(ulong maxGas)
         {
@@ -300,7 +300,7 @@ namespace Poltergeist.Wallet
         /// Returns the same ceilings with expected numbers that are an upper bound of the
         /// settlement and not exact. The node priced a copy of the script that is a few bytes
         /// longer than the one that will be sent, see
-        /// <see cref="WalletFeeEstimator.BuildScriptWithGasAsync"/>. The node priced it, so there
+        /// <see cref="WalletScriptFeeEstimator.BuildScriptWithGasAsync"/>. The node priced it, so there
         /// is nothing to warn about.
         /// </summary>
         public WalletFeeEstimate WithUpperBound(ulong gasBill, ulong escrowAtoms, ulong refundAtoms)

@@ -103,7 +103,7 @@ namespace Poltergeist.Wallet
                         }
                     };
 
-                    var estimate = await accountManager.FeeEstimator.EstimateCarbonAsync(tx);
+                    var estimate = await accountManager.CarbonFeeEstimator.EstimateCarbonAsync(tx);
                     tx.maxGas = estimate.MaxGas;
                     tx.maxData = estimate.MaxData;
 
@@ -126,7 +126,7 @@ namespace Poltergeist.Wallet
             try
             {
                 var transferWholeKcalBalance = symbol == "KCAL" && amount == availableBalance;
-                var (script, estimate) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                var (script, estimate) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                     accountManager.Settings.nexusName,
                     chain,
                     null,

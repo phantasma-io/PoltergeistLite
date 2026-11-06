@@ -47,7 +47,7 @@ namespace Poltergeist.Wallet
             // of an unchanged screen, right after confirming a transaction that was never built.
             try
             {
-                var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                var (script, fee) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                     accountManager.Settings.nexusName,
                     DomainSettings.RootChainName,
                     null,
@@ -99,7 +99,7 @@ namespace Poltergeist.Wallet
                 // Pricing this as a plain script would leave the fee out of the number shown to the
                 // user. Worse, it would leave it out of the AllowGas ceiling, and the transaction
                 // could then not settle at all.
-                var (script, fee) = await accountManager.FeeEstimator.BuildScriptWithGasAsync(
+                var (script, fee) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
                     accountManager.Settings.nexusName,
                     DomainSettings.RootChainName,
                     null,
