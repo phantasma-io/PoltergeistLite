@@ -88,6 +88,23 @@ namespace Poltergeist
             });
         }
 
+        /// <summary>
+        /// The lines of a stored connection in the list of connected dApps: the site and who
+        /// reported it, the account, the connection, how long it keeps and the last use.
+        /// </summary>
+        public static string Session(LinkSessionRecord record, string accountName)
+        {
+            var transport = record.Transport ?? LinkTransportKind.Loopback;
+            return string.Join("\n", new[]
+            {
+                SiteLine(transport, record.Origin, record.DappUrl),
+                AccountLine(accountName, record.Address),
+                "Connection: " + Transport(transport),
+                "Keeps: " + Lifetime(record),
+                "Last used: " + record.LastSeenUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+            });
+        }
+
         /// <summary>How long a stored connection keeps, in words, for the list of connected dApps.</summary>
         public static string Lifetime(LinkSessionRecord record)
         {

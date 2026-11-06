@@ -98,6 +98,26 @@ namespace Poltergeist
             return Accounts.Count() - 1;
         }
 
+        /// <summary>Returns the name of the account with this Phantasma address, or null when the
+        /// wallet has none.</summary>
+        public string AccountNameFor(string phaAddress)
+        {
+            if (Accounts == null || string.IsNullOrEmpty(phaAddress))
+            {
+                return null;
+            }
+
+            foreach (var account in Accounts)
+            {
+                if (account.phaAddress == phaAddress)
+                {
+                    return account.name;
+                }
+            }
+
+            return null;
+        }
+
         internal void DeleteAccount(int currentIndex)
         {
             if (currentIndex < 0 || currentIndex >= Accounts.Count())

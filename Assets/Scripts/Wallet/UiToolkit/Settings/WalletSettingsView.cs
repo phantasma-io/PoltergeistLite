@@ -101,6 +101,10 @@ namespace Poltergeist.UiToolkit.Settings
         private VisualElement endpointsSection;
         private VisualElement performanceSection;
         private VisualElement advancedSection;
+        private const string DappsTabKey = "dapps";
+        private VisualElement dappsSection;
+        private VisualElement dappsList;
+        private VisualElement dappsActions;
         private VisualElement actionsContainer;
         private VisualElement scrollWrapper;
         private VisualElement bodyContainer;
@@ -493,6 +497,38 @@ namespace Poltergeist.UiToolkit.Settings
             advancedSection.Add(showUnstableToolsRow);
             AddTabSection("advanced", "Advanced", advancedSection);
 
+            // The dApps connected through Phantasma Link v5 (spec §7 asks for a list with a revoke).
+            // A revoke acts at once, so the footer's Apply and Revert have nothing to do with it.
+            dappsSection = WalletUiFormFactory.CreateFormSection(string.Empty);
+            var dappsCaption = new Label("dApps connected to this wallet through Phantasma Link. Revoke ends a connection; the dApp has to connect again.")
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextSecondary,
+                    fontSize = 14,
+                    unityTextAlign = TextAnchor.MiddleLeft,
+                    marginBottom = 8,
+                    whiteSpace = WhiteSpace.Normal
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(dappsCaption);
+            dappsSection.Add(dappsCaption);
+            dappsList = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Column,
+                    width = new Length(100, LengthUnit.Percent)
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(dappsList);
+            dappsSection.Add(dappsList);
+            var revokeAllButton = WalletUiCommon.CreateSecondaryButton("Revoke all", RevokeAllDappSessions, 14, 32);
+            dappsActions = WalletUiCommon.CreateButtonRow(8f, revokeAllButton);
+            dappsActions.style.marginTop = 8;
+            dappsSection.Add(dappsActions);
+            AddTabSection(DappsTabKey, "dApps", dappsSection);
+
             BuildTabsBar();
             tabContent.style.marginTop = 10;
             scroll.Add(tabContent);
@@ -741,6 +777,11 @@ namespace Poltergeist.UiToolkit.Settings
             }
 
             activeTabKey = key;
+            if (key == DappsTabKey)
+            {
+                RefreshDappsSection();
+            }
+
             foreach (var kv in tabs)
             {
                 kv.Value.style.display = kv.Key == key ? DisplayStyle.Flex : DisplayStyle.None;
@@ -891,6 +932,132 @@ namespace Poltergeist.UiToolkit.Settings
             }
 
             UpdateUnstableToolVisibility(devMode, showUnstableTools);
+            RefreshDappsSection();
+        }
+
+        // Rebuilds the list of connected dApps from the live sessions of the Link host.
+        private void RefreshDappsSection()
+        {
+            if (dappsList == null)
+            {
+                return;
+            }
+
+            dappsList.Clear();
+            var sessions = LinkConnectorHost.Instance?.ListLiveSessions() ?? Array.Empty<LinkSessionRecord>();
+            dappsActions.style.display = sessions.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (sessions.Length == 0)
+            {
+                var empty = new Label("No connected dApps.")
+                {
+                    style =
+                    {
+                        color = WalletUiTheme.TextSecondary,
+                        fontSize = 14,
+                        unityTextAlign = TextAnchor.MiddleLeft,
+                        marginTop = 6,
+                        marginBottom = 6
+                    }
+                };
+                WalletUiCommon.ApplyDefaultFont(empty);
+                dappsList.Add(empty);
+                return;
+            }
+
+            foreach (var session in sessions)
+            {
+                dappsList.Add(CreateDappRow(session));
+            }
+        }
+
+        // One connected dApp, laid out like a row of the wallet manage panel: the details at the
+        // left, the action at the right.
+        private VisualElement CreateDappRow(LinkSessionRecord session)
+        {
+            var row = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.FlexStart,
+                    flexShrink = 0,
+                    paddingTop = 8,
+                    paddingBottom = 8,
+                    paddingLeft = 10,
+                    paddingRight = 10,
+                    marginBottom = 4,
+                    backgroundColor = WalletUiTheme.CardBackground,
+                    borderBottomWidth = 1,
+                    borderBottomColor = WalletUiTheme.HeaderBorder
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(row);
+
+            var info = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Column,
+                    flexGrow = 1,
+                    flexShrink = 1,
+                    marginRight = 10
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(info);
+
+            var nameLabel = new Label(string.IsNullOrEmpty(session.Dapp) ? "(no name)" : session.Dapp)
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextPrimary,
+                    fontSize = 15,
+                    unityFontStyleAndWeight = FontStyle.Bold,
+                    unityTextAlign = TextAnchor.MiddleLeft
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(nameLabel);
+            info.Add(nameLabel);
+
+            var details = new Label(LinkSessionText.Session(session, AccountManager.Instance?.AccountNameFor(session.Address)))
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextSecondary,
+                    fontSize = 13,
+                    unityTextAlign = TextAnchor.MiddleLeft,
+                    whiteSpace = WhiteSpace.Normal,
+                    marginTop = 4
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(details);
+            info.Add(details);
+            row.Add(info);
+
+            row.Add(WalletUiCommon.CreateListActionButton("Revoke", () => RevokeDappSession(session.Id)));
+            return row;
+        }
+
+        private void RevokeDappSession(string sessionId)
+        {
+            LinkConnectorHost.Instance?.RevokeSession(sessionId);
+            RefreshDappsSection();
+        }
+
+        private void RevokeAllDappSessions()
+        {
+            var host = LinkConnectorHost.Instance;
+            if (host == null)
+            {
+                return;
+            }
+
+            foreach (var session in host.ListLiveSessions())
+            {
+                host.RevokeSession(session.Id);
+            }
+
+            RefreshDappsSection();
         }
 
         // Keep unstable dev tools hidden unless explicitly enabled in dev mode.

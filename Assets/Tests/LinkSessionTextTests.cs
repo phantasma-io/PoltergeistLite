@@ -89,6 +89,31 @@ namespace Phantasma.Tests
             Assert.AreEqual("Always", labels[defaultIndex]);
         }
 
+        // The list of connected dApps says what a user needs to decide about a connection.
+        [Test]
+        public void Session_DescribesAStoredConnection()
+        {
+            Assert.NotNull(TextType);
+            var record = new LinkSessionRecord
+            {
+                Dapp = "Example dApp",
+                DappUrl = "https://dapp.example",
+                Origin = "https://dapp.example",
+                Transport = LinkTransportKind.Loopback,
+                Address = "P2KExampleAddressExampleAddressExampleAddres",
+                Lifetime = LinkSessionLifetime.Always,
+                LastSeenUtc = new DateTime(2026, 11, 6, 12, 0, 0, DateTimeKind.Utc),
+            };
+
+            var text = (string)TextType.GetMethod("Session").Invoke(null, new object[] { record, "Main" });
+
+            StringAssert.Contains("Site: https://dapp.example (reported by the browser)", text);
+            StringAssert.Contains("Account: Main", text);
+            StringAssert.Contains("Connection: browser on this computer", text);
+            StringAssert.Contains("Keeps: always", text);
+            StringAssert.Contains("Last used: 2026-11-06", text);
+        }
+
         [Test]
         public void Lifetime_SaysHowLongAStoredConnectionKeeps()
         {

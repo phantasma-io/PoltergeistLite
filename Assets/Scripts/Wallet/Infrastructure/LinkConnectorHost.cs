@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using UnityEngine;
 using PhantasmaPhoenix.Link;
 using PhantasmaPhoenix.Link.WebSockets;
@@ -223,6 +224,28 @@ namespace Poltergeist
                     _walletLinkV5.EndSession(session.Id, LinkSessionEndReason.Revoked);
                 }
             });
+        }
+
+        /// <summary>Returns the live v5 sessions, the most recently used first, for the list of
+        /// connected dApps.</summary>
+        public LinkSessionRecord[] ListLiveSessions()
+        {
+            if (_walletLinkV5 == null || _sessionStore == null)
+            {
+                return Array.Empty<LinkSessionRecord>();
+            }
+
+            return _sessionStore.List()
+                .Where(session => _walletLinkV5.IsSessionLive(session.Id))
+                .OrderByDescending(session => session.LastSeenUtc)
+                .ToArray();
+        }
+
+        /// <summary>Ends one v5 session on the user's word: the dApp hears pha_sessionDeleted and
+        /// the pairing of the session ends (spec §7).</summary>
+        public void RevokeSession(string sessionId)
+        {
+            PostToUi(() => _walletLinkV5?.EndSession(sessionId, LinkSessionEndReason.Revoked));
         }
 
         // Ends the sessions with the lifetime "session" (spec §7). Leaving an account is a lock: the

@@ -73,27 +73,7 @@ namespace Poltergeist
         /// <summary>The lines a v5 approval starts with, for the request of <paramref name="caller"/>.</summary>
         private static string CallerHeader(LinkCaller caller)
         {
-            return LinkSessionText.Caller(caller, AccountNameFor(caller.Address), caller.Address);
-        }
-
-        /// <summary>Returns the name of the account with this address, or null when the wallet has none.</summary>
-        private static string AccountNameFor(string address)
-        {
-            var accounts = AccountManager.Instance?.Accounts;
-            if (accounts == null || string.IsNullOrEmpty(address))
-            {
-                return null;
-            }
-
-            foreach (var account in accounts)
-            {
-                if (account.phaAddress == address)
-                {
-                    return account.name;
-                }
-            }
-
-            return null;
+            return LinkSessionText.Caller(caller, AccountManager.Instance?.AccountNameFor(caller.Address), caller.Address);
         }
 
         /// <summary>Puts the header of a v5 approval in front of a text. The legacy protocol has none.</summary>
