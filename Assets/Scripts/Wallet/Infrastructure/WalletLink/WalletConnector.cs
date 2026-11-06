@@ -59,6 +59,38 @@ namespace Poltergeist
             return Task.FromResult(false);
         }
 
+        /// <summary>The lines a v5 approval starts with, for the request of <paramref name="caller"/>.</summary>
+        private static string CallerHeader(LinkCaller caller)
+        {
+            return LinkSessionText.Caller(caller, AccountNameFor(caller.Address), caller.Address);
+        }
+
+        /// <summary>Returns the name of the account with this address, or null when the wallet has none.</summary>
+        private static string AccountNameFor(string address)
+        {
+            var accounts = AccountManager.Instance?.Accounts;
+            if (accounts == null || string.IsNullOrEmpty(address))
+            {
+                return null;
+            }
+
+            foreach (var account in accounts)
+            {
+                if (account.phaAddress == address)
+                {
+                    return account.name;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>Puts the header of a v5 approval in front of a text. The legacy protocol has none.</summary>
+        private static string WithHeader(string header, string text)
+        {
+            return string.IsNullOrEmpty(header) ? text : header + "\n\n" + text;
+        }
+
         /// <summary>
         /// Returns the callback of a v5 operation wrapped the way the dispatcher needs it: the first
         /// answer reaches the dispatcher on the UI thread, which is the dispatch thread, and a later
@@ -662,6 +694,13 @@ namespace Poltergeist
 
         protected override void SignCarbonTransactionAndBroadcast(byte[] txBytes, Action<Hash, string> callback)
         {
+            SignCarbonTransactionAndBroadcast(txBytes, null, callback);
+        }
+
+        // Describes a dApp's Carbon transaction, asks the user and sends it through the wallet's send
+        // flow. The header names the dApp for a v5 request; the legacy protocol passes none.
+        private void SignCarbonTransactionAndBroadcast(byte[] txBytes, string header, Action<Hash, string> callback)
+        {
             var accountManager = AccountManager.Instance;
 
             var state = accountManager.CurrentState;
@@ -692,11 +731,11 @@ namespace Poltergeist
                             Log.Write("Script description: " + description);
                         }
 
-                        var consent = await PromptAsync($"Allow dapp to send a transaction on your behalf?\n\nCurrent nexus: {nexus}, chain: main\n\n{description}");
+                        var consent = await PromptAsync(WithHeader(header, $"Allow dapp to send a transaction on your behalf?\n\nCurrent nexus: {nexus}, chain: main\n\n{description}"));
                         if (consent)
                         {
                             var fee = await QuoteDappCarbonAsync(accountManager, txMsg);
-                            var draft = WalletTransactionDraft.ForCarbon(description, txMsg, DomainSettings.RootChainName, fee);
+                            var draft = WalletTransactionDraft.ForCarbon(WithHeader(header, description), txMsg, DomainSettings.RootChainName, fee);
                             var (hash, txResult, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
 
@@ -836,30 +875,40 @@ namespace Poltergeist
             });
         }
 
-        // Shared, version-checked dApp consent prompt ("give dApp X access to account Y?"). This is
-        // the ONLY piece the legacy and v5 connect paths share. It deliberately knows nothing about
-        // session tokens or the legacy dappTokens ledger: the caller decides what to persist on a
-        // grant (legacy writes dappTokens; v5 lets the dispatcher own the session), so no legacy
-        // concept leaks into the clean v5 surface.
-        private void RequestDappConsent(string dapp, int version, Action<bool, string> callback)
+        /// <summary>
+        /// Returns the reason the wallet cannot answer a dApp's connect now, or null. A dApp connects
+        /// to the Phantasma account, so the current platform becomes Phantasma on the way. The legacy
+        /// and the v5 connect share this check; each has its own prompt.
+        /// </summary>
+        private static string PrepareDappConsent(int version)
         {
             var accountManager = AccountManager.Instance;
-
-            if (version > WalletConnector.LinkProtocol)
+            if (version > LinkProtocol)
             {
-                callback(false, "unknown Phantasma Link version " + version);
-                return;
+                return "unknown Phantasma Link version " + version;
             }
 
             if (accountManager.CurrentPlatform != PlatformKind.Phantasma)
-                accountManager.CurrentPlatform = PlatformKind.Phantasma;
-
-            var state = AccountManager.Instance.CurrentState;
-            if (state == null)
             {
-                callback(false, "not logged in");
+                accountManager.CurrentPlatform = PlatformKind.Phantasma;
+            }
+
+            return accountManager.CurrentState == null ? "not logged in" : null;
+        }
+
+        // The legacy dApp consent prompt ("give dApp X access to account Y?"). It knows nothing about
+        // session tokens or the legacy dappTokens ledger: the caller decides what to persist on a
+        // grant.
+        private void RequestDappConsent(string dapp, int version, Action<bool, string> callback)
+        {
+            var notReady = PrepareDappConsent(version);
+            if (notReady != null)
+            {
+                callback(false, notReady);
                 return;
             }
+
+            var state = AccountManager.Instance.CurrentState;
 
             RunOnUi(() =>
             {
@@ -919,35 +968,51 @@ namespace Poltergeist
 
         private void Connect(LinkCaller caller, Action<LinkConnectResult> done)
         {
-            // Reuse ONLY the shared consent prompt; the v5 session id is owned by the dispatcher, so
-            // this path writes NO legacy dappTokens. The internal consent still speaks the legacy
-            // contract version (it guards on it); the v5 protocol version was validated upstream.
-            RequestDappConsent(caller.DappName, LinkProtocol, (authorized, authError) =>
+            // The v5 session id is owned by the dispatcher, so this path writes NO legacy dappTokens.
+            var notReady = PrepareDappConsent(LinkProtocol);
+            if (notReady != null)
             {
-                if (!authorized)
-                {
-                    done(LinkConnectResult.Fail(MapWalletFailure(authError), authError));
-                    return;
-                }
+                done(LinkConnectResult.Fail(MapWalletFailure(notReady), notReady));
+                return;
+            }
 
-                try
+            var state = AccountManager.Instance.CurrentState;
+            var header = LinkSessionText.Caller(caller, state.name, state.address);
+
+            RunOnUi(() =>
+            {
+                async Task AskAsync()
                 {
-                    GetAccount("phantasma", LinkProtocol, (account, accountError) =>
+                    try
                     {
-                        if (accountError != null)
+                        var consent = await PromptAsync(
+                            WithHeader(header, $"Give this dApp access to your account \"{state.name}\"? It will see the address and the balances. Every transaction still needs your confirmation."));
+                        WindowActivator.Instance.Restore();
+                        if (!consent)
                         {
-                            done(LinkConnectResult.Fail(MapWalletFailure(accountError), accountError));
+                            done(LinkConnectResult.Fail(LinkFailure.UserRejected, "user rejected"));
                             return;
                         }
 
-                        GetWalletVersion(version =>
-                            done(LinkConnectResult.Ok(ToLinkAccount(account), Name, version, Nexus)));
-                    });
+                        GetAccount("phantasma", LinkProtocol, (account, accountError) =>
+                        {
+                            if (accountError != null)
+                            {
+                                done(LinkConnectResult.Fail(MapWalletFailure(accountError), accountError));
+                                return;
+                            }
+
+                            GetWalletVersion(version =>
+                                done(LinkConnectResult.Ok(ToLinkAccount(account), Name, version, Nexus)));
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        done(LinkConnectResult.Fail(LinkFailure.Internal, e.Message));
+                    }
                 }
-                catch (Exception e)
-                {
-                    done(LinkConnectResult.Fail(LinkFailure.Internal, e.Message));
-                }
+
+                AskAsync().Forget(ex => Log.WriteWarning(ex.ToString()));
             });
         }
 
@@ -992,7 +1057,7 @@ namespace Poltergeist
             {
                 try
                 {
-                    SendTransaction(serializedTx, format, kind, done);
+                    SendTransaction(caller, serializedTx, format, kind, done);
                 }
                 catch (Exception e)
                 {
@@ -1001,8 +1066,9 @@ namespace Poltergeist
             });
         }
 
-        private void SendTransaction(byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSendResult> done)
+        private void SendTransaction(LinkCaller caller, byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSendResult> done)
         {
+            var header = CallerHeader(caller);
             switch (format)
             {
                 case LinkTxFormat.Carbon:
@@ -1013,7 +1079,7 @@ namespace Poltergeist
                         break;
                     }
                     // Reuse the existing Carbon broadcast path verbatim (no duplicated logic).
-                    SignCarbonTransactionAndBroadcast(serializedTx, (hash, error) =>
+                    SignCarbonTransactionAndBroadcast(serializedTx, header, (hash, error) =>
                     {
                         if (hash == Hash.Null)
                         {
@@ -1025,7 +1091,7 @@ namespace Poltergeist
                     break;
 
                 case LinkTxFormat.Script:
-                    SignPrebuiltScriptTransaction(serializedTx, kind, broadcast: true, (signedTx, hash, error) =>
+                    SignPrebuiltScriptTransaction(serializedTx, kind, broadcast: true, header, (signedTx, hash, error) =>
                     {
                         if (hash == Hash.Null)
                         {
@@ -1049,7 +1115,7 @@ namespace Poltergeist
             {
                 try
                 {
-                    SignTransaction(serializedTx, format, kind, done);
+                    SignTransaction(caller, serializedTx, format, kind, done);
                 }
                 catch (Exception e)
                 {
@@ -1058,8 +1124,9 @@ namespace Poltergeist
             });
         }
 
-        private void SignTransaction(byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSignTransactionResult> done)
+        private void SignTransaction(LinkCaller caller, byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSignTransactionResult> done)
         {
+            var header = CallerHeader(caller);
             switch (format)
             {
                 case LinkTxFormat.Carbon:
@@ -1076,7 +1143,7 @@ namespace Poltergeist
                         done(LinkSignTransactionResult.Fail(LinkFailure.InvalidTransaction, signRefusal));
                         return;
                     }
-                    SignCarbonTransactionOnly(serializedTx, (signedTx, error) =>
+                    SignCarbonTransactionOnly(serializedTx, header, (signedTx, error) =>
                     {
                         if (signedTx == null)
                         {
@@ -1088,7 +1155,7 @@ namespace Poltergeist
                     break;
 
                 case LinkTxFormat.Script:
-                    SignPrebuiltScriptTransaction(serializedTx, kind, broadcast: false, (signedTx, _, error) =>
+                    SignPrebuiltScriptTransaction(serializedTx, kind, broadcast: false, header, (signedTx, _, error) =>
                     {
                         if (signedTx == null)
                         {
@@ -1112,7 +1179,7 @@ namespace Poltergeist
             {
                 try
                 {
-                    SignMessage(message, display, done);
+                    SignMessage(caller, message, display, done);
                 }
                 catch (Exception e)
                 {
@@ -1121,7 +1188,7 @@ namespace Poltergeist
             });
         }
 
-        private void SignMessage(byte[] message, string display, Action<LinkSignMessageResult> done)
+        private void SignMessage(LinkCaller caller, byte[] message, string display, Action<LinkSignMessageResult> done)
         {
             var accountManager = AccountManager.Instance;
             var state = accountManager.CurrentState;
@@ -1142,7 +1209,7 @@ namespace Poltergeist
                         // otherwise a digest + byte length; the dApp's display hint comes first.
                         var preview = DescribeMessageForConsent(message);
                         var shown = string.IsNullOrEmpty(display) ? preview : display + "\n\n" + preview;
-                        var consent = await PromptAsync($"The dApp asks you to sign a message. This is NOT a transaction and cannot move funds.\n\n{shown}");
+                        var consent = await PromptAsync(WithHeader(CallerHeader(caller), $"The dApp asks you to sign a message. This is NOT a transaction and cannot move funds.\n\n{shown}"));
                         WindowActivator.Instance.Restore();
 
                         if (!consent)
@@ -1191,7 +1258,7 @@ namespace Poltergeist
 
         /// <summary>Carbon sign-only: parse, describe, ask consent, sign - but never broadcast
         /// (the dApp submits the returned SignedTxMsg itself).</summary>
-        private void SignCarbonTransactionOnly(byte[] txBytes, Action<byte[], string> callback)
+        private void SignCarbonTransactionOnly(byte[] txBytes, string header, Action<byte[], string> callback)
         {
             var accountManager = AccountManager.Instance;
             var state = accountManager.CurrentState;
@@ -1216,7 +1283,7 @@ namespace Poltergeist
                             Log.Write("Error during description parsing.\nDetails: " + error);
                         }
 
-                        var consent = await PromptAsync($"Allow dapp to SIGN a transaction WITHOUT sending it? The dapp will submit it itself.\n\nCurrent nexus: {nexus}, chain: main\n\n{description}");
+                        var consent = await PromptAsync(WithHeader(header, $"Allow dapp to SIGN a transaction WITHOUT sending it? The dapp will submit it itself.\n\nCurrent nexus: {nexus}, chain: main\n\n{description}"));
                         WindowActivator.Instance.Restore();
                         if (!consent)
                         {
@@ -1321,7 +1388,7 @@ namespace Poltergeist
         /// wallet's send flow, which asks for the password and shows the result. Proof-of-work on a
         /// prebuilt transaction is the builder's job (spec §9.5).
         /// </summary>
-        private void SignPrebuiltScriptTransaction(byte[] serializedTx, SignatureKind kind, bool broadcast, Action<byte[], Hash, string> callback)
+        private void SignPrebuiltScriptTransaction(byte[] serializedTx, SignatureKind kind, bool broadcast, string header, Action<byte[], Hash, string> callback)
         {
             var accountManager = AccountManager.Instance;
             var state = accountManager.CurrentState;
@@ -1367,7 +1434,7 @@ namespace Poltergeist
                         }
 
                         var action = broadcast ? "send a transaction on your behalf" : "SIGN a transaction WITHOUT sending it (the dapp will submit it itself)";
-                        var consent = await PromptAsync($"Allow dapp to {action}?\n\nTransaction nexus: {tx.NexusName}, chain: {tx.ChainName} (wallet nexus: {nexus})\n\n{description}");
+                        var consent = await PromptAsync(WithHeader(header, $"Allow dapp to {action}?\n\nTransaction nexus: {tx.NexusName}, chain: {tx.ChainName} (wallet nexus: {nexus})\n\n{description}"));
                         if (!consent)
                         {
                             WindowActivator.Instance.Restore();
@@ -1390,7 +1457,7 @@ namespace Poltergeist
                             }
 
                             var fee = await QuoteDappScriptAsync(accountManager, tx.ChainName, tx.Script, tx.Payload);
-                            var draft = WalletTransactionDraft.ForPrebuiltTransaction(description, tx, fee, kind);
+                            var draft = WalletTransactionDraft.ForPrebuiltTransaction(WithHeader(header, description), tx, fee, kind);
                             var (routedHash, _, routedError) = await sendUi.SendTransactionDraftAsync(draft);
                             WindowActivator.Instance.Restore();
                             if (routedHash == Hash.Null && string.IsNullOrEmpty(routedError))
@@ -1450,8 +1517,10 @@ namespace Poltergeist
                         // so the text must state the full grant - account visibility + requests.
                         // Transactions still get their own confirmation, and the endpoint only
                         // pushes a session when the pairing meta carries a dApp name.
-                        var name = string.IsNullOrEmpty(pairing.DappName) ? pairing.Topic : pairing.DappName;
-                        var consent = await PromptAsync($"Pair with dApp \"{name}\"?\n\nIt will see your account (address and balances) and will be able to send requests to this wallet via deep links. Transactions will still require your confirmation.");
+                        var state = AccountManager.Instance.MainState;
+                        var header = LinkSessionText.Pairing(pairing, state?.name, state?.address);
+                        var consent = await PromptAsync(
+                            WithHeader(header, "Pair with this dApp? It will see your account (address and balances) and can send requests to this wallet. Every transaction still needs your confirmation."));
                         WindowActivator.Instance.Restore();
                         done(consent ? LinkPairingDecision.Approve() : LinkPairingDecision.Decline());
                     }
