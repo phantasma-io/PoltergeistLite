@@ -117,6 +117,108 @@ namespace Poltergeist.UiToolkit
         }
 
         /// <summary>
+        /// A confirmation with one choice to make: the text, a dropdown and the two buttons of the
+        /// plain confirmation. Returns the chosen index with Success, or -1 with Failure when the
+        /// user declined.
+        /// </summary>
+        public static Task<(PromptResult result, int index)> ShowChoiceDialogAsync(
+            WalletUiModalHost host,
+            string title,
+            string message,
+            string choiceLabel,
+            IReadOnlyList<string> options,
+            int defaultIndex,
+            string confirmLabel = "Confirm",
+            string cancelLabel = "Cancel",
+            Action onBeforeShow = null,
+            Action onAfterHide = null)
+        {
+            if (host == null)
+            {
+                return Task.FromResult((PromptResult.Failure, -1));
+            }
+
+            var tcs = new TaskCompletionSource<(PromptResult result, int index)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var selected = defaultIndex;
+
+            void Complete(PromptResult result)
+            {
+                host.HidePanel(onAfterHide);
+                tcs.TrySetResult((result, result == PromptResult.Success ? selected : -1));
+            }
+
+            // The same window as the plain confirmation (WalletUiModalFactory.CreateModalWindow), with
+            // the choice between the text and the buttons. The text scrolls; the choice and the
+            // buttons keep their place.
+            var panel = WalletUiCommon.CreateModalPanel(540, 900);
+            panel.style.maxWidth = new Length(95, LengthUnit.Percent);
+            panel.style.maxHeight = new Length(90, LengthUnit.Percent);
+            panel.style.minHeight = 0;
+            panel.style.flexShrink = 1;
+            panel.style.flexGrow = 0;
+            panel.style.overflow = Overflow.Hidden;
+
+            var titleLabel = new Label(string.IsNullOrWhiteSpace(title) ? "Confirm" : title)
+            {
+                style =
+                {
+                    unityFontStyleAndWeight = FontStyle.Bold,
+                    fontSize = 20,
+                    color = WalletUiTheme.TextPrimary,
+                    unityTextAlign = TextAnchor.MiddleLeft,
+                    marginBottom = 8,
+                    flexShrink = 0
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(titleLabel);
+            panel.Add(titleLabel);
+
+            var text = new WalletUiFullHeightLabel(message ?? string.Empty)
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextPrimary,
+                    fontSize = 15,
+                    unityTextAlign = TextAnchor.MiddleLeft,
+                    whiteSpace = WhiteSpace.Normal,
+                    marginBottom = 10
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(text);
+            panel.Add(WalletUiCommon.CreateTextScrollView(text));
+
+            var dropdown = WalletUiFormFactory.CreateDropdown(choiceLabel, options, defaultIndex, idx => selected = idx);
+            var choiceRow = WalletUiFormFactory.CreateLabeledRow(choiceLabel, dropdown);
+            choiceRow.style.flexShrink = 0;
+            panel.Add(choiceRow);
+
+            var buttons = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.FlexEnd,
+                    marginTop = 4,
+                    flexShrink = 0
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(buttons);
+            var cancel = WalletUiCommon.CreateSecondaryButton(string.IsNullOrWhiteSpace(cancelLabel) ? "Cancel" : cancelLabel, () => Complete(PromptResult.Failure), 16, 36);
+            cancel.style.minWidth = 110;
+            var confirm = WalletUiCommon.CreateOutlineButton(string.IsNullOrWhiteSpace(confirmLabel) ? "Confirm" : confirmLabel, () => Complete(PromptResult.Success), 16, 36);
+            confirm.style.minWidth = 110;
+            confirm.style.marginLeft = 10;
+            buttons.Add(cancel);
+            buttons.Add(confirm);
+            panel.Add(buttons);
+
+            WalletUiCommon.RegisterModalKeyHandlers(panel, () => Complete(PromptResult.Success), () => Complete(PromptResult.Failure), focusPanel: true);
+            host.ShowPanel(panel, onBeforeShow);
+            return tcs.Task;
+        }
+
+        /// <summary>
         /// Generic list dialog with a scrollable set of rows (title + subtitle) and a single Close action.
         /// Intended for large lists (e.g., skipped items) to avoid stuffing long text into labels.
         /// </summary>

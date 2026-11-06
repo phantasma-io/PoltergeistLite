@@ -11,6 +11,31 @@ namespace Poltergeist
     /// </summary>
     public static class LinkSessionText
     {
+        /// <summary>The lifetimes the user can pick at an approval, in the order of the list.</summary>
+        public static readonly LinkSessionLifetime[] LifetimeChoices =
+        {
+            LinkSessionLifetime.Always,
+            LinkSessionLifetime.Session,
+            LinkSessionLifetime.OneHour,
+            LinkSessionLifetime.OneDay,
+            LinkSessionLifetime.OneMonth,
+        };
+
+        /// <summary>The labels of <see cref="LifetimeChoices"/>, in the same order.</summary>
+        public static readonly string[] LifetimeLabels =
+        {
+            "Always",
+            "Until the wallet locks",
+            "1 hour",
+            "1 day",
+            "30 days",
+        };
+
+        // The list starts on "Always": the lifetime every connection had before the user could
+        // choose. A connection ends anyway after 7 days without a request, and the list of
+        // connected dApps revokes it at any time.
+        public const int DefaultLifetimeIndex = 0;
+
         /// <summary>The connection a request came over, in words.</summary>
         public static string Transport(LinkTransportKind transport)
         {
@@ -61,6 +86,22 @@ namespace Poltergeist
                 AccountLine(accountName, accountAddress),
                 "Connection: " + connection,
             });
+        }
+
+        /// <summary>How long a stored connection keeps, in words, for the list of connected dApps.</summary>
+        public static string Lifetime(LinkSessionRecord record)
+        {
+            if (record.Lifetime == LinkSessionLifetime.Session)
+            {
+                return "until the wallet locks";
+            }
+
+            if (record.ExpiresUtc == null)
+            {
+                return "always";
+            }
+
+            return "until " + record.ExpiresUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
         }
 
         private static string NameOrNone(string name)

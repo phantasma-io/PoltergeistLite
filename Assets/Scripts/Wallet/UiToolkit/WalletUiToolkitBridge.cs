@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
 using PhantasmaPhoenix.Cryptography;
@@ -55,6 +56,21 @@ namespace Poltergeist.UiToolkit
                 string.IsNullOrWhiteSpace(confirmLabel) ? "Yes" : confirmLabel,
                 string.IsNullOrWhiteSpace(cancelLabel) ? "No" : cancelLabel);
             return result == PromptResult.Success;
+        }
+
+        public async Task<int> ChooseAsync(string title, string text, string choiceLabel, IReadOnlyList<string> options, int defaultIndex, string confirmLabel, string cancelLabel)
+        {
+            WindowActivator.Instance?.Activate();
+            var (result, index) = await WalletUiModalHelper.ShowChoiceDialogAsync(
+                modalHost,
+                string.IsNullOrWhiteSpace(title) ? "Confirmation" : title,
+                text ?? string.Empty,
+                choiceLabel,
+                options,
+                defaultIndex,
+                confirmLabel,
+                cancelLabel);
+            return result == PromptResult.Success ? index : -1;
         }
 
         public Task<(Hash hash, TransactionResult txResult, string error)> SendTransactionDraftAsync(WalletTransactionDraft draft, bool refreshBalanceAfterConfirmation = true)

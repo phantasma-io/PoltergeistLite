@@ -59,6 +59,17 @@ namespace Poltergeist
             return Task.FromResult(false);
         }
 
+        private Task<int> ChooseAsync(string text, string choiceLabel, IReadOnlyList<string> options, int defaultIndex, string confirmLabel, string cancelLabel)
+        {
+            var ui = Ui;
+            if (ui != null)
+            {
+                return ui.ChooseAsync("Phantasma Link", text, choiceLabel, options, defaultIndex, confirmLabel, cancelLabel);
+            }
+
+            return Task.FromResult(-1);
+        }
+
         /// <summary>The lines a v5 approval starts with, for the request of <paramref name="caller"/>.</summary>
         private static string CallerHeader(LinkCaller caller)
         {
@@ -985,15 +996,23 @@ namespace Poltergeist
                 {
                     try
                     {
-                        var consent = await PromptAsync(
-                            WithHeader(header, $"Give this dApp access to your account \"{state.name}\"? It will see the address and the balances. Every transaction still needs your confirmation."));
+                        // The user picks how long the connection keeps (spec §7); the dispatcher
+                        // stores the choice with the session.
+                        var choice = await ChooseAsync(
+                            WithHeader(header, $"Give this dApp access to your account \"{state.name}\"? It will see the address and the balances. Every transaction still needs your confirmation."),
+                            "Keep the connection",
+                            LinkSessionText.LifetimeLabels,
+                            LinkSessionText.DefaultLifetimeIndex,
+                            "Allow",
+                            "Deny");
                         WindowActivator.Instance.Restore();
-                        if (!consent)
+                        if (choice < 0)
                         {
                             done(LinkConnectResult.Fail(LinkFailure.UserRejected, "user rejected"));
                             return;
                         }
 
+                        var lifetime = LinkSessionText.LifetimeChoices[choice];
                         GetAccount("phantasma", LinkProtocol, (account, accountError) =>
                         {
                             if (accountError != null)
@@ -1003,7 +1022,7 @@ namespace Poltergeist
                             }
 
                             GetWalletVersion(version =>
-                                done(LinkConnectResult.Ok(ToLinkAccount(account), Name, version, Nexus)));
+                                done(LinkConnectResult.Ok(ToLinkAccount(account), Name, version, Nexus, lifetime)));
                         });
                     }
                     catch (Exception e)
@@ -1516,13 +1535,21 @@ namespace Poltergeist
                         // deeplink endpoint pushes the connect result to the dApp (spec §15 step 3),
                         // so the text must state the full grant - account visibility + requests.
                         // Transactions still get their own confirmation, and the endpoint only
-                        // pushes a session when the pairing meta carries a dApp name.
+                        // pushes a session when the pairing meta carries a dApp name. The user picks
+                        // how long the connection keeps (spec §7).
                         var state = AccountManager.Instance.MainState;
                         var header = LinkSessionText.Pairing(pairing, state?.name, state?.address);
-                        var consent = await PromptAsync(
-                            WithHeader(header, "Pair with this dApp? It will see your account (address and balances) and can send requests to this wallet. Every transaction still needs your confirmation."));
+                        var choice = await ChooseAsync(
+                            WithHeader(header, "Pair with this dApp? It will see your account (address and balances) and can send requests to this wallet. Every transaction still needs your confirmation."),
+                            "Keep the connection",
+                            LinkSessionText.LifetimeLabels,
+                            LinkSessionText.DefaultLifetimeIndex,
+                            "Pair",
+                            "Decline");
                         WindowActivator.Instance.Restore();
-                        done(consent ? LinkPairingDecision.Approve() : LinkPairingDecision.Decline());
+                        done(choice < 0
+                            ? LinkPairingDecision.Decline()
+                            : LinkPairingDecision.Approve(LinkSessionText.LifetimeChoices[choice]));
                     }
                     catch (Exception e)
                     {

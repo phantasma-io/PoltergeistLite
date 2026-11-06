@@ -6,7 +6,8 @@ using PhantasmaPhoenix.Protocol;
 namespace Phantasma.Tests
 {
     /// <summary>
-    /// Covers the words of a Link v5 connection: who reports the site in an approval.
+    /// Covers the words of a Link v5 connection: who reports the site in an approval, the lifetime
+    /// list the user picks from, and how long a stored connection keeps.
     /// </summary>
     public class LinkSessionTextTests
     {
@@ -24,6 +25,12 @@ namespace Phantasma.Tests
         {
             Assert.NotNull(TextType, "Failed to resolve Poltergeist.LinkSessionText from Assembly-CSharp.");
             return (string)TextType.GetMethod("Caller").Invoke(null, new object[] { caller, "Main", "P2KExampleAddressExampleAddressExampleAddres" });
+        }
+
+        private static string Lifetime(LinkSessionRecord record)
+        {
+            Assert.NotNull(TextType, "Failed to resolve Poltergeist.LinkSessionText from Assembly-CSharp.");
+            return (string)TextType.GetMethod("Lifetime").Invoke(null, new object[] { record });
         }
 
         // A browser sends the address of the page with the connection, and a page cannot change it,
@@ -66,6 +73,28 @@ namespace Phantasma.Tests
 
             StringAssert.Contains("Site: https://dapp.example (as the dApp states it, not checked)", text);
             StringAssert.Contains("Connection: relay", text);
+        }
+
+        // The list the user picks from and the values stored with the session go together.
+        [Test]
+        public void LifetimeLabels_MatchTheChoicesAndStartOnAlways()
+        {
+            Assert.NotNull(TextType);
+            var labels = (string[])TextType.GetField("LifetimeLabels").GetValue(null);
+            var choices = (LinkSessionLifetime[])TextType.GetField("LifetimeChoices").GetValue(null);
+            var defaultIndex = (int)TextType.GetField("DefaultLifetimeIndex").GetValue(null);
+
+            Assert.AreEqual(choices.Length, labels.Length);
+            Assert.AreEqual(LinkSessionLifetime.Always, choices[defaultIndex]);
+            Assert.AreEqual("Always", labels[defaultIndex]);
+        }
+
+        [Test]
+        public void Lifetime_SaysHowLongAStoredConnectionKeeps()
+        {
+            Assert.AreEqual("until the wallet locks", Lifetime(new LinkSessionRecord { Lifetime = LinkSessionLifetime.Session }));
+            Assert.AreEqual("always", Lifetime(new LinkSessionRecord { Lifetime = LinkSessionLifetime.Always, ExpiresUtc = null }));
+            StringAssert.StartsWith("until 20", Lifetime(new LinkSessionRecord { Lifetime = LinkSessionLifetime.OneDay, ExpiresUtc = new DateTime(2026, 11, 7, 12, 0, 0, DateTimeKind.Utc) }));
         }
     }
 }
