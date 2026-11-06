@@ -78,7 +78,8 @@ namespace Poltergeist.Wallet
 
             // This is checked here and not earlier, because the amount of fuel a burn has to offer
             // is known only once the transaction has been priced.
-            var fuelError = _feeRequirement.DescribeMissingFuel(draftResult.Draft.Fee);
+            var fuelError = _feeRequirement.DescribeMissingFuel(draftResult.Draft.Fee,
+                string.Equals(symbol, DomainSettings.FuelTokenSymbol, StringComparison.OrdinalIgnoreCase) ? draftResult.Amount : BigInteger.Zero);
             if (fuelError != null)
             {
                 return ValidationResult<WalletTransactionDraft>.Fail(fuelError);

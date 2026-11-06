@@ -60,7 +60,13 @@ namespace Poltergeist.Wallet
         /// decides on it, so it is handled where the transaction is confirmed. See
         /// <see cref="WalletTransactionOrchestrator"/>.
         /// </remarks>
-        public string DescribeMissingFuel(WalletFeeEstimate estimate)
+        /// <param name="estimate">The priced transaction.</param>
+        /// <param name="fuelMoved">
+        /// The KCAL the transaction itself takes from the balance that pays the gas: the amount of a
+        /// KCAL transfer or burn. Zero for every other transaction, and for a script that moves
+        /// whatever is left after the gas.
+        /// </param>
+        public string DescribeMissingFuel(WalletFeeEstimate estimate, BigInteger fuelMoved = default)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -83,7 +89,8 @@ namespace Poltergeist.Wallet
                 state.GetAvailableAmount(DomainSettings.FuelTokenSymbol),
                 state.GetAvailableAmount(DomainSettings.StakingTokenSymbol),
                 symbol => Tokens.GetTokenDecimals(symbol, PlatformKind.Phantasma),
-                accountManager.Settings.balanceDisplayPrecision);
+                accountManager.Settings.balanceDisplayPrecision,
+                fuelMoved);
 
             // A margin the user set is part of the offer, so it is part of what they have to hold.
             // Without this line the wallet would refuse a transaction the plan alone covers, and
@@ -104,19 +111,30 @@ namespace Poltergeist.Wallet
         /// <remarks>
         /// The balances are passed in, because this rule is the same wherever they come from. It
         /// holds whatever the Tier-2 dry-run said about the transaction.
+        /// A KCAL transfer or burn takes its amount from the balance that also pays the gas. The
+        /// chain holds the whole gas offer back before the transaction runs, so the amount has to
+        /// fit into what is left. Otherwise the transaction fails, and its work is billed.
         /// </remarks>
         /// <param name="availableFuel">Liquid fuel-token balance of the payer.</param>
         /// <param name="availableDeposit">Liquid staking-token balance of the payer, which pays the storage deposit.</param>
         /// <param name="tokenDecimals">Returns the number of decimals of a token symbol. It is
         /// asked only for a token that the message names.</param>
         /// <param name="precision">Number of decimal places the wallet shows.</param>
+        /// <param name="fuelMoved">The KCAL the transaction itself moves, see <see cref="DescribeMissingFuel"/>.</param>
         public static string DescribeShortfall(WalletFeeEstimate estimate, BigInteger availableFuel,
-            BigInteger availableDeposit, Func<string, uint> tokenDecimals, int precision)
+            BigInteger availableDeposit, Func<string, uint> tokenDecimals, int precision, BigInteger fuelMoved)
         {
-            BigInteger requiredFuel = estimate.MaxGas;
+            BigInteger requiredFuel = estimate.MaxGas + fuelMoved;
             if (availableFuel < requiredFuel)
             {
                 var decimals = tokenDecimals(DomainSettings.FuelTokenSymbol);
+                if (fuelMoved > 0)
+                {
+                    return $"Not enough {DomainSettings.FuelTokenSymbol} for this transaction.\n" +
+                           $"It needs {WalletAmountFormatter.Format(requiredFuel, decimals, precision)}: the fee offer of {WalletAmountFormatter.Format(estimate.MaxGas, decimals, precision)} and the {WalletAmountFormatter.Format(fuelMoved, decimals, precision)} it moves. " +
+                           $"The wallet holds {WalletAmountFormatter.Format(availableFuel, decimals, precision)}.";
+                }
+
                 return $"Not enough {DomainSettings.FuelTokenSymbol} for this transaction.\n" +
                        $"It has to offer {WalletAmountFormatter.Format(requiredFuel, decimals, precision)} and the wallet holds {WalletAmountFormatter.Format(availableFuel, decimals, precision)}.";
             }

@@ -63,7 +63,7 @@ namespace Phantasma.Tests
             Func<string, uint> tokenDecimals = symbol =>
                 symbol == DomainSettings.FuelTokenSymbol ? KcalDecimals : SoulDecimals;
             return (string)RequirementType.GetMethod("DescribeShortfall")
-                .Invoke(null, new object[] { estimate, PlentyOfFuel, availableDeposit, tokenDecimals, DisplayPrecision });
+                .Invoke(null, new object[] { estimate, PlentyOfFuel, availableDeposit, tokenDecimals, DisplayPrecision, BigInteger.Zero });
         }
 
         // A token sent to someone who already holds it creates no row. The ceiling still allows

@@ -107,7 +107,8 @@ namespace Poltergeist.Wallet
                     tx.maxGas = estimate.MaxGas;
                     tx.maxData = estimate.MaxData;
 
-                    var fuelError = _feeRequirement.DescribeMissingFuel(estimate);
+                    var fuelError = _feeRequirement.DescribeMissingFuel(estimate,
+                        symbol == DomainSettings.FuelTokenSymbol ? bigIntAmount : BigInteger.Zero);
                     if (fuelError != null)
                     {
                         return WalletTransactionDraftResult.Fail(fuelError);
@@ -151,7 +152,10 @@ namespace Poltergeist.Wallet
                     // A KCAL transfer takes the amount from the balance that also pays the gas.
                     fuelMoved: symbol == DomainSettings.FuelTokenSymbol ? bigIntAmount : BigInteger.Zero);
 
-                var fuelError = _feeRequirement.DescribeMissingFuel(estimate);
+                // A transfer of the whole KCAL balance moves whatever is left after the gas, so only
+                // the offer has to fit into the balance.
+                var fuelError = _feeRequirement.DescribeMissingFuel(estimate,
+                    symbol == DomainSettings.FuelTokenSymbol && !transferWholeKcalBalance ? bigIntAmount : BigInteger.Zero);
                 if (fuelError != null)
                 {
                     return WalletTransactionDraftResult.Fail(fuelError);

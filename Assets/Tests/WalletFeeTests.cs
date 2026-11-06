@@ -202,12 +202,12 @@ namespace Phantasma.Tests
         private const int DisplayPrecision = 4;
 
         /// <summary>Runs the wallet's balance rule against balances the test states.</summary>
-        private static string DescribeShortfall(object estimate, BigInteger availableFuel, BigInteger availableDeposit)
+        private static string DescribeShortfall(object estimate, BigInteger availableFuel, BigInteger availableDeposit, BigInteger fuelMoved = default)
         {
             Func<string, uint> tokenDecimals = symbol =>
                 symbol == DomainSettings.FuelTokenSymbol ? KcalDecimals : SoulDecimals;
             return (string)RequirementType.GetMethod("DescribeShortfall")
-                .Invoke(null, new object[] { estimate, availableFuel, availableDeposit, tokenDecimals, DisplayPrecision });
+                .Invoke(null, new object[] { estimate, availableFuel, availableDeposit, tokenDecimals, DisplayPrecision, fuelMoved });
         }
 
         /// <summary>Runs the text the confirmation shows for a transaction the dry-run rejected.</summary>
@@ -637,6 +637,25 @@ namespace Phantasma.Tests
             StringAssert.Contains(DomainSettings.FuelTokenSymbol, shortfall);
             StringAssert.DoesNotContain("balance too low", shortfall,
                 "the dry-run verdict must not take the place of the message about the missing fuel");
+        }
+
+        // A KCAL transfer or burn takes its amount from the balance that pays the gas, and the chain
+        // holds the gas offer back first. A wallet that sends all its KCAL therefore lacks the
+        // offer. The rule refuses such a transaction and says how much it needs.
+        [Test]
+        public void BalanceRule_CountsTheKcalTheTransactionMoves()
+        {
+            var estimate = EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2), MakeTransfer("PGL2.0.4"));
+            var offer = Prop<ulong>(estimate, "MaxGas");
+            BigInteger moved = 100_000_000_000;
+
+            var shortfall = DescribeShortfall(estimate, availableFuel: moved + offer - 1, availableDeposit: 0, fuelMoved: moved);
+
+            Assert.IsNotNull(shortfall, "the balance covers the amount and not the amount with the offer");
+            StringAssert.Contains("it moves", shortfall);
+            Assert.IsNull(DescribeShortfall(estimate, availableFuel: moved + offer, availableDeposit: 0, fuelMoved: moved));
+            Assert.IsNull(DescribeShortfall(estimate, availableFuel: offer, availableDeposit: 0),
+                "a transaction that moves no KCAL needs the offer alone");
         }
 
         // A transaction that is covered and was not rejected produces no warning at all.
