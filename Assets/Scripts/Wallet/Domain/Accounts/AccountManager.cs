@@ -309,7 +309,7 @@ namespace Poltergeist
 
             _selectedAccountIndex = -1;
 
-            // Revokes every dapp connected to this account through Phantasma Link.
+            // Revokes every dapp connected to this account through the legacy Phantasma Link.
             if (_states.ContainsKey(PlatformKind.Phantasma))
             {
                 var link = LinkConnectorHost.Instance.PhantasmaLink;
@@ -319,11 +319,13 @@ namespace Poltergeist
                 {
                     link.Revoke(entry.Key, entry.Value);
                 }
-
-                // Revokes the v5 Link sessions of this account, so the dapp sessions of an account
-                // the user logged out of cannot continue.
-                LinkConnectorHost.Instance?.RevokeAccountSessions(state.address);
             }
+
+            // Leaving the account locks the wallet for Link v5 (spec §7): the sessions with the
+            // lifetime "session" end, the others stay bound to this account and serve it again when
+            // it is selected. A session ends for good on a revoke, at the end of its lifetime, and
+            // when its account is deleted.
+            LinkConnectorHost.Instance?.OnWalletLocked();
 
             _states.Clear();
             lock (_nftCacheLock)

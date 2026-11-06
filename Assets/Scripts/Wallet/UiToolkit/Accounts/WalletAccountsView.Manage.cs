@@ -867,6 +867,9 @@ namespace Poltergeist.UiToolkit.Accounts
                 if (idx >= 0)
                 {
                     manageHiddenWorking?.Remove(address);
+                    // A deleted account takes its Link v5 sessions with it (spec §7): a dApp paired
+                    // with it hears pha_sessionDeleted and pairs again with another account.
+                    LinkConnectorHost.Instance?.RevokeAccountSessions(am.Accounts[idx].phaAddress);
                     am.Accounts.RemoveAt(idx);
                     removed++;
                 }

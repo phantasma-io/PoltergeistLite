@@ -62,7 +62,8 @@ namespace Poltergeist
                 {
                     Log.Write("Received new state for " + platform);
 
-                    if (_states.TryGetValue(platform, out var previousState) && previousState?.dappTokens != null)
+                    var isFirstState = !_states.TryGetValue(platform, out var previousState);
+                    if (previousState?.dappTokens != null)
                     {
                         foreach (var entry in previousState.dappTokens)
                         {
@@ -74,6 +75,14 @@ namespace Poltergeist
                     }
 
                     _states[platform] = state;
+
+                    // For Link v5 the account is selected from the moment its state exists, because
+                    // the dispatcher reads the selected address from the state. Later refreshes
+                    // replace the state and are no new selection.
+                    if (isFirstState && platform == PlatformKind.Phantasma)
+                    {
+                        LinkConnectorHost.Instance?.OnAccountSelected();
+                    }
                 }
 
                 if (!partial)

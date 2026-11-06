@@ -241,6 +241,9 @@ namespace Poltergeist
                 // read again once the tokens are back.
                 ScheduleBalanceRefreshAfterTokens();
                 TokensReinit();
+                // The Link v5 sessions hear of a changed nexus (spec §9.5); the host ignores a
+                // reload on the same nexus.
+                LinkConnectorHost.Instance?.OnNetworkChanged(Settings.nexusName);
             }
         }
 

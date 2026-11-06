@@ -24,6 +24,8 @@ namespace Poltergeist
         private LinkServer server;
         private ILinkSessionStore _sessionStore;
         private WalletLinkV5 _walletLinkV5;
+        // The nexus the sessions heard of last; a reload of the node on the same nexus is no change.
+        private string _announcedNexus;
 
         private void Start()
         {
@@ -68,6 +70,11 @@ namespace Poltergeist
             {
                 OnDeepLink(Application.absoluteURL); // cold start via a deeplink
             }
+
+            // A start locks the wallet, so the sessions with the lifetime "session" end now (spec
+            // §7). The transports are wired at this point, so the notices reach the dApps.
+            _walletLinkV5.EndSessionLifetimes();
+            _announcedNexus = AccountManager.Instance?.Settings?.nexusName;
 
             // Re-join the relay topics of persisted pairings so an already-paired dApp can reach
             // the wallet over the relay right after launch (topic mailboxes drain on subscribe,
@@ -188,26 +195,67 @@ namespace Poltergeist
             }
         }
 
-        // Ends the v5 Link sessions authorized for the given account address, so that after the
-        // account is logged out a previously paired dApp cannot resume its session.
+        // Ends the v5 Link sessions of the given account address. The account was deleted, so a
+        // dApp paired with it cannot resume its session and pairs again with another account.
         public void RevokeAccountSessions(string address)
         {
-            if (_walletLinkV5 == null || string.IsNullOrEmpty(address))
+            if (string.IsNullOrEmpty(address))
             {
                 return;
             }
 
-            foreach (var session in _sessionStore.List())
+            PostToUi(() =>
             {
-                if (session.Address != address)
+                if (_walletLinkV5 == null)
                 {
-                    continue;
+                    return;
                 }
 
-                // The dispatcher forgets the record, tells the dApp (pha_sessionDeleted) and has the
-                // transports end the pairing of the session (spec §7). Nothing is removed here.
-                _walletLinkV5.EndSession(session.Id, LinkSessionEndReason.Revoked);
-            }
+                foreach (var session in _sessionStore.List())
+                {
+                    if (session.Address != address)
+                    {
+                        continue;
+                    }
+
+                    // The dispatcher forgets the record, tells the dApp (pha_sessionDeleted) and has
+                    // the transports end the pairing of the session (spec §7). Nothing is removed here.
+                    _walletLinkV5.EndSession(session.Id, LinkSessionEndReason.Revoked);
+                }
+            });
+        }
+
+        // Ends the sessions with the lifetime "session" (spec §7). Leaving an account is a lock: the
+        // sessions of the other lifetimes stay bound to their account and serve it again when it
+        // is selected.
+        public void OnWalletLocked()
+        {
+            PostToUi(() => _walletLinkV5?.EndSessionLifetimes());
+        }
+
+        // Tells the live sessions of the account that was just selected that it is selected again
+        // (pha_accountsChanged, spec §7). The dispatcher reads the selected address from the
+        // account's state, so this is called once that state is stored.
+        public void OnAccountSelected()
+        {
+            PostToUi(() => _walletLinkV5?.SelectedAccountChanged());
+        }
+
+        // Tells every live session that the wallet works on another network now (pha_chainChanged,
+        // spec §9.5). The wallet reloads its node for other reasons too, so only a nexus that
+        // differs from the one announced last counts as a change.
+        public void OnNetworkChanged(string nexus)
+        {
+            PostToUi(() =>
+            {
+                if (_walletLinkV5 == null || nexus == _announcedNexus)
+                {
+                    return;
+                }
+
+                _announcedNexus = nexus;
+                _walletLinkV5.ChainChanged();
+            });
         }
 
         public void OnIntentInteraction(string msg)
