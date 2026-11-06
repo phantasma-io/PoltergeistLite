@@ -700,7 +700,10 @@ namespace Poltergeist
                             var (hash, txResult, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
 
-                            callback(hash, sendError);
+                            // The send flow reports a cancel in one of its dialogs with no hash and no
+                            // error: the user decided against the transaction (4001, spec §10).
+                            var cancelled = hash == Hash.Null && string.IsNullOrEmpty(sendError);
+                            callback(hash, cancelled ? "user rejected" : sendError);
                             ShowTxResult(hash, txResult, sendError, $"The transaction has successfully completed, but it may take up to 30 seconds until the change is reflected in your wallet balance\n");
                         }
                         else
@@ -1340,7 +1343,9 @@ namespace Poltergeist
                             WindowActivator.Instance.Restore();
                             if (routedHash == Hash.Null && string.IsNullOrEmpty(routedError))
                             {
-                                routedError = "transaction was not sent";
+                                // The send flow reports a cancel in one of its dialogs with no hash
+                                // and no error: the user decided against the transaction.
+                                routedError = "user rejected";
                             }
                             callback(null, routedHash, routedError);
                             return;
@@ -1488,6 +1493,8 @@ namespace Poltergeist
         {
             if (string.IsNullOrEmpty(error)) return LinkFailure.Internal;
             if (error == "rejected" || error == "user rejected") return LinkFailure.UserRejected;
+            // The send flow reports a password prompt the user cancelled as a failed authorization.
+            if (error == "Authorization failed.") return LinkFailure.UserRejected;
             if (error == "not logged in") return LinkFailure.NotLoggedIn;
             if (error == "description parsing error") return LinkFailure.InvalidTransaction;
             if (error == "invalid transaction") return LinkFailure.InvalidTransaction;
