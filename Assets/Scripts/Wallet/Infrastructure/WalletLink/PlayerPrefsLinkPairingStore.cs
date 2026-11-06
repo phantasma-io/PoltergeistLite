@@ -12,7 +12,8 @@ namespace Poltergeist
     /// dApps keep their deeplink channel across wallet restarts. Same model as
     /// <see cref="PlayerPrefsLinkSessionStore"/>: all calls arrive on the Unity main thread, and
     /// the store keeps every record it is given. A pairing ends with its session (spec §18.3),
-    /// and the dispatcher bounds the sessions.
+    /// and the dispatcher bounds the sessions. The records hold the pairing keys, so they are
+    /// sealed at rest through <see cref="LinkPairingKeyVault"/>.
     /// </summary>
     public sealed class PlayerPrefsLinkPairingStore : ILinkPairingStore
     {
@@ -59,7 +60,7 @@ namespace Poltergeist
             PlayerPrefsLinkStorage.ClearRecordsOfOlderVersions();
             try
             {
-                var json = PlayerPrefs.GetString(PlayerPrefsLinkStorage.PairingsKey, "");
+                var json = LinkPairingKeyVault.Unprotect(PlayerPrefs.GetString(PlayerPrefsLinkStorage.PairingsKey, ""));
                 if (!string.IsNullOrEmpty(json))
                 {
                     var records = JsonConvert.DeserializeObject<List<LinkPairingRecord>>(json);
@@ -80,7 +81,15 @@ namespace Poltergeist
 
         private void Persist()
         {
-            PlayerPrefs.SetString(PlayerPrefsLinkStorage.PairingsKey, JsonConvert.SerializeObject(Records.Values.ToArray()));
+            var sealedText = LinkPairingKeyVault.Protect(JsonConvert.SerializeObject(Records.Values.ToArray()));
+            if (sealedText == null)
+            {
+                // The records must not lie in plain preferences. They stay in memory for this run,
+                // and the stored text, if any, stays as it was.
+                return;
+            }
+
+            PlayerPrefs.SetString(PlayerPrefsLinkStorage.PairingsKey, sealedText);
             PlayerPrefs.Save();
         }
     }

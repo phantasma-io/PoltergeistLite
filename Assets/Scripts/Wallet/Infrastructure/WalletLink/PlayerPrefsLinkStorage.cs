@@ -13,9 +13,9 @@ namespace Poltergeist
         public const string PairingsKey = "phantasma.link.v5.pairings";
         public const string VersionKey = "phantasma.link.v5.store.version";
 
-        // The format of the records of Link 0.4.0 (spec 1.2). A wallet before it wrote no version
-        // key, so its records read as version 0.
-        public const int CurrentVersion = 2;
+        // 2: the records of Link 0.4.0 (spec 1.2). 3: the pairing records sealed at rest on
+        // Android. A wallet before Link 0.4.0 wrote no version key, so its records read as version 0.
+        public const int CurrentVersion = 3;
 
         /// <summary>
         /// Deletes both stores when a wallet before Link 0.4.0 wrote them, and stamps the current
