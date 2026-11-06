@@ -15,6 +15,7 @@ using PhantasmaPhoenix.Unity.Core;
 using PhantasmaPhoenix.NFT;
 using PhantasmaPhoenix.NFT.Extensions;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain.TxHelpers;
 using PhantasmaPhoenix.Unity.Core.Logging;
 using System.Threading;
 using System.Threading.Tasks;
@@ -40,6 +41,8 @@ namespace Poltergeist
                         {
                             try
                             {
+                                // The SDK stamps the expiry: TxLimits.DefaultExpiryMs from now, the
+                                // lifetime a Carbon draft gets in SignAndSendCarbonTransaction below.
                                 var result = await AsyncPhantasma.FromApi(
                                     (Action<string, string> onSuccess, Action<EPHANTASMA_SDK_ERROR_TYPE, string> onError) =>
                                         phantasmaApi.SignAndSendTransaction(
@@ -110,11 +113,6 @@ namespace Poltergeist
             ExecuteAsync().Forget(LogTaskException);
         }
 
-        // The lifetime of a Carbon transaction. It is the same 20 minutes the SDK uses when it
-        // sends a script, and it is cut down below to the expiry window of the chain. Both kinds of
-        // transaction then expire in the same way.
-        private static readonly TimeSpan CarbonTxLifetime = TimeSpan.FromMinutes(20);
-
         public void SignAndSendCarbonTransaction(TxMsg tx, Action<Hash, string> callback)
         {
             async Task ExecuteAsync()
@@ -128,13 +126,16 @@ namespace Poltergeist
                                 // A draft the wallet built leaves the expiry at zero, so the time
                                 // starts running here, when the transaction is signed. It does not
                                 // run while the user reads the confirmation.
+                                // The lifetime is the SDK default, TxLimits.DefaultExpiryMs, the one a
+                                // script transaction gets from the SDK as well. The wallet signs and
+                                // sends in one call, so a longer lifetime would only keep a
+                                // transaction admissible after the wallet reported it as failed; a
+                                // copy signed again gets another id, and both could execute.
                                 // A transaction sent by a dapp carries its own expiry and is signed
                                 // exactly as it arrived.
                                 if (tx.expiry == 0)
                                 {
-                                    var gasSnapshot = await GasConfigProvider.GetAsync();
-                                    var lifetime = CarbonTxLifetime <= gasSnapshot.ExpiryWindow ? CarbonTxLifetime : gasSnapshot.ExpiryWindow;
-                                    tx.expiry = DateTimeOffset.UtcNow.Add(lifetime).ToUnixTimeMilliseconds();
+                                    tx.expiry = TxLimits.DefaultExpiry();
                                 }
                                 var result = await AsyncPhantasma.FromApi(
                                     (Action<string, string> onSuccess, Action<EPHANTASMA_SDK_ERROR_TYPE, string> onError) =>
