@@ -813,12 +813,18 @@ namespace Poltergeist
 
         WalletStatus IWalletLinkV5Ops.Status => Status;
 
-        void IWalletLinkV5Ops.Connect(string dappName, Action<LinkConnectResult> done)
+        // The address of the open account, or null when none is open. The connect result carries
+        // the same address, so the dispatcher can compare it with the account of a session. It
+        // makes that comparison before it calls an operation (spec §7, error 5006). The operations
+        // below therefore sign with the open account, and that account is the session's account.
+        string IWalletLinkV5Ops.SelectedAddress => AccountManager.Instance.MainState?.address;
+
+        void IWalletLinkV5Ops.Connect(LinkCaller caller, Action<LinkConnectResult> done)
         {
             // Reuse ONLY the shared consent prompt; the v5 session id is owned by the dispatcher, so
             // this path writes NO legacy dappTokens. The internal consent still speaks the legacy
             // contract version (it guards on it); the v5 protocol version was validated upstream.
-            RequestDappConsent(dappName, LinkProtocol, (authorized, authError) =>
+            RequestDappConsent(caller.DappName, LinkProtocol, (authorized, authError) =>
             {
                 if (!authorized)
                 {
@@ -860,7 +866,7 @@ namespace Poltergeist
             => GetWalletVersion(version =>
                 GetPeer(rpc => done(new LinkWalletInfo { Name = Name, Version = version, Rpc = rpc })));
 
-        void IWalletLinkV5Ops.SendTransaction(byte[] serializedTx, LinkTxFormat format, SignatureKind kind, ProofOfWork pow, Action<LinkSendResult> done)
+        void IWalletLinkV5Ops.SendTransaction(LinkCaller caller, byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSendResult> done)
         {
             switch (format)
             {
@@ -895,7 +901,7 @@ namespace Poltergeist
             }
         }
 
-        void IWalletLinkV5Ops.SignTransaction(byte[] serializedTx, LinkTxFormat format, SignatureKind kind, ProofOfWork pow, Action<LinkSignTransactionResult> done)
+        void IWalletLinkV5Ops.SignTransaction(LinkCaller caller, byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSignTransactionResult> done)
         {
             switch (format)
             {
@@ -936,7 +942,7 @@ namespace Poltergeist
             }
         }
 
-        void IWalletLinkV5Ops.SignMessage(byte[] message, string display, Action<LinkSignMessageResult> done)
+        void IWalletLinkV5Ops.SignMessage(LinkCaller caller, byte[] message, string display, Action<LinkSignMessageResult> done)
         {
             var accountManager = AccountManager.Instance;
             var state = accountManager.CurrentState;
@@ -1065,15 +1071,6 @@ namespace Poltergeist
         }
 
         /// <summary>
-        /// Shared v5 path for PREBUILT classic (script-format) transactions: parse, describe the
-        /// embedded script, ask consent, sign with the REQUESTED key kind (the legacy broadcast
-        /// path ignored the kind - v5 fixes that), then either return the signed bytes or
-        /// broadcast them via sendRawTransaction. `pow` from the request is intentionally NOT
-        /// applied here: mining mutates the payload of a transaction the dApp already built
-        /// (and the SDK's Transaction.Mine is currently disabled); proof-of-work on a prebuilt
-        /// tx is the BUILDER's responsibility.
-        /// </summary>
-        /// <summary>
         /// Returns the reason a prebuilt transaction can be neither signed nor sent, or null when
         /// there is none. It reads the transaction alone and nothing about the wallet's state.
         /// </summary>
@@ -1095,6 +1092,13 @@ namespace Poltergeist
             return WalletFeeDryRun.DescribeOversizedPayload(tx.Payload);
         }
 
+        /// <summary>
+        /// Shared v5 path for PREBUILT classic (script-format) transactions: parse, describe the
+        /// embedded script, ask consent, sign with the REQUESTED key kind (the legacy broadcast
+        /// path ignored the kind - v5 fixes that), then either return the signed bytes or
+        /// broadcast them via sendRawTransaction. Proof-of-work on a prebuilt transaction is the
+        /// builder's job (spec §9.5).
+        /// </summary>
         private void SignPrebuiltScriptTransaction(byte[] serializedTx, SignatureKind kind, bool broadcast, Action<byte[], Hash, string> callback)
         {
             var accountManager = AccountManager.Instance;
@@ -1232,7 +1236,7 @@ namespace Poltergeist
             });
         }
 
-        void IWalletLinkV5Ops.ConfirmPairing(LinkPairingParams pairing, Action<bool> done)
+        void IWalletLinkV5Ops.ConfirmPairing(LinkPairingParams pairing, Action<LinkPairingDecision> done)
         {
             RunOnUi(() =>
             {
@@ -1246,7 +1250,7 @@ namespace Poltergeist
                     var name = string.IsNullOrEmpty(pairing.DappName) ? pairing.Topic : pairing.DappName;
                     var consent = await PromptAsync($"Pair with dApp \"{name}\"?\n\nIt will see your account (address and balances) and will be able to send requests to this wallet via deep links. Transactions will still require your confirmation.");
                     WindowActivator.Instance.Restore();
-                    done(consent);
+                    done(consent ? LinkPairingDecision.Approve() : LinkPairingDecision.Decline());
                 }
 
                 AskPairingAsync().Forget(ex => Log.WriteWarning(ex.ToString()));
@@ -1262,7 +1266,16 @@ namespace Poltergeist
                     done(LinkInvokeResult.Fail(MapWalletFailure(error), error));
                     return;
                 }
-                done(LinkInvokeResult.Ok(results));
+                try
+                {
+                    // The node answers each VM result in hexadecimal. The contract carries the bytes,
+                    // and the dispatcher encodes them for the wire (spec §9.5).
+                    done(LinkInvokeResult.Ok(results.Select(result => Base16.Decode(result)).ToArray()));
+                }
+                catch (Exception e)
+                {
+                    done(LinkInvokeResult.Fail(LinkFailure.Internal, e.Message));
+                }
             });
         }
 
@@ -1293,7 +1306,6 @@ namespace Poltergeist
                     Symbol = b.symbol ?? "",
                     Value = b.value ?? "",
                     Decimals = (int)b.decimals,
-                    Ids = b.ids ?? Array.Empty<string>(),
                 }).ToArray(),
             };
         }

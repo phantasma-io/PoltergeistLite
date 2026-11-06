@@ -23,6 +23,7 @@ namespace Poltergeist
 
         private LinkServer server;
         private ILinkSessionStore _sessionStore;
+        private WalletLinkV5 _walletLinkV5;
 
         private void Start()
         {
@@ -40,17 +41,17 @@ namespace Poltergeist
             // dispatcher while remaining a WalletLink for the legacy one; both reuse the same
             // internal wallet logic. Sessions persist via PlayerPrefs (spec §7 resume).
             _sessionStore = new PlayerPrefsLinkSessionStore();
-            var walletLinkV5 = new WalletLinkV5(PhantasmaLink, _sessionStore);
-            server = new LinkServer(PhantasmaLink, walletLinkV5);
+            _walletLinkV5 = new WalletLinkV5(PhantasmaLink, _sessionStore);
+            server = new LinkServer(PhantasmaLink, _walletLinkV5);
 
             var pairingStore = new PlayerPrefsLinkPairingStore();
-            RelayClient = CreateRelayClient(walletLinkV5, pairingStore);
+            RelayClient = CreateRelayClient(_walletLinkV5, pairingStore);
 
             // v5 deeplink endpoint (spec §17): pairing + encrypted request URLs delivered by the
             // OS (Android intents / iOS universal links). Pairings persist via PlayerPrefs. The log
             // sink mirrors the relay client's so the deeplink path is traceable in a user's
             // Player.log (it logs metadata only - never the pairing key or sealed ciphertext).
-            DeeplinkEndpoint = new LinkDeeplinkEndpoint(walletLinkV5, PhantasmaLink, pairingStore, RelayClient,
+            DeeplinkEndpoint = new LinkDeeplinkEndpoint(_walletLinkV5, PhantasmaLink, pairingStore, RelayClient,
                 log: message => Log.Write("Deeplink: " + message));
             Application.deepLinkActivated += OnDeepLink;
             if (!string.IsNullOrEmpty(Application.absoluteURL))
@@ -146,11 +147,11 @@ namespace Poltergeist
             }
         }
 
-        // Revokes the v5 Link sessions authorized for the given account address, so that after the
+        // Ends the v5 Link sessions authorized for the given account address, so that after the
         // account is logged out a previously paired dApp cannot resume its session.
         public void RevokeAccountSessions(string address)
         {
-            if (_sessionStore == null || string.IsNullOrEmpty(address))
+            if (_walletLinkV5 == null || string.IsNullOrEmpty(address))
             {
                 return;
             }
@@ -162,11 +163,9 @@ namespace Poltergeist
                     continue;
                 }
 
-                // Full revoke (spec §7): tear down the relay pairing (best-effort notify the dApp
-                // with pha_sessionDeleted, unsubscribe the topic, forget the pairing), then drop
-                // the session record.
-                RelayClient?.RevokeSession(session.Id);
-                _sessionStore.Remove(session.Id);
+                // The dispatcher forgets the record, tells the dApp (pha_sessionDeleted) and has the
+                // transports end the pairing of the session (spec §7). Nothing is removed here.
+                _walletLinkV5.EndSession(session.Id, LinkSessionEndReason.Revoked);
             }
         }
 
