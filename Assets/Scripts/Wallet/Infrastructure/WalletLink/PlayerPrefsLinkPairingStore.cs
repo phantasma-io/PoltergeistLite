@@ -10,13 +10,12 @@ namespace Poltergeist
     /// <summary>
     /// Durable Phantasma Link v5 pairing storage (spec §15/§17) over PlayerPrefs, so paired
     /// dApps keep their deeplink channel across wallet restarts. Same model as
-    /// <see cref="PlayerPrefsLinkSessionStore"/>: all calls arrive on the Unity main thread.
+    /// <see cref="PlayerPrefsLinkSessionStore"/>: all calls arrive on the Unity main thread, and
+    /// the store keeps every record it is given. A pairing ends with its session (spec §18.3),
+    /// and the dispatcher bounds the sessions.
     /// </summary>
     public sealed class PlayerPrefsLinkPairingStore : ILinkPairingStore
     {
-        private const string PrefsKey = "phantasma.link.v5.pairings";
-        private const int MaxPairings = 50;
-
         private Dictionary<string, LinkPairingRecord> _records;
 
         private Dictionary<string, LinkPairingRecord> Records
@@ -39,18 +38,6 @@ namespace Poltergeist
         public void Save(LinkPairingRecord record)
         {
             Records[record.Topic] = record;
-
-            if (Records.Count > MaxPairings)
-            {
-                foreach (var stale in Records.Values
-                    .OrderBy(r => r.LastSeenUtc)
-                    .Take(Records.Count - MaxPairings)
-                    .ToArray())
-                {
-                    Records.Remove(stale.Topic);
-                }
-            }
-
             Persist();
         }
 
@@ -69,9 +56,10 @@ namespace Poltergeist
 
         private static Dictionary<string, LinkPairingRecord> Load()
         {
+            PlayerPrefsLinkStorage.ClearRecordsOfOlderVersions();
             try
             {
-                var json = PlayerPrefs.GetString(PrefsKey, "");
+                var json = PlayerPrefs.GetString(PlayerPrefsLinkStorage.PairingsKey, "");
                 if (!string.IsNullOrEmpty(json))
                 {
                     var records = JsonConvert.DeserializeObject<List<LinkPairingRecord>>(json);
@@ -92,7 +80,7 @@ namespace Poltergeist
 
         private void Persist()
         {
-            PlayerPrefs.SetString(PrefsKey, JsonConvert.SerializeObject(Records.Values.ToArray()));
+            PlayerPrefs.SetString(PlayerPrefsLinkStorage.PairingsKey, JsonConvert.SerializeObject(Records.Values.ToArray()));
             PlayerPrefs.Save();
         }
     }

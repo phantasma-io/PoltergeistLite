@@ -11,15 +11,12 @@ namespace Poltergeist
     /// Durable Phantasma Link v5 session storage (spec §7) over PlayerPrefs, so authorized dApp
     /// sessions survive wallet restarts and resume without a new consent prompt. All calls arrive
     /// on the Unity main thread (the v5 dispatcher runs inside the link server's OnUI marshal),
-    /// which is exactly what PlayerPrefs requires.
+    /// which is exactly what PlayerPrefs requires. The store keeps every record it is given: the
+    /// dispatcher bounds their number (<see cref="WalletLinkV5Options.MaxSessions"/>) and tells
+    /// the dApp whose session it evicts.
     /// </summary>
     public sealed class PlayerPrefsLinkSessionStore : ILinkSessionStore
     {
-        private const string PrefsKey = "phantasma.link.v5.sessions";
-        // Hard cap so an abusive dApp cannot grow the prefs blob without bound; the oldest
-        // (least recently seen) sessions are evicted first.
-        private const int MaxSessions = 50;
-
         private Dictionary<string, LinkSessionRecord> _records;
 
         private Dictionary<string, LinkSessionRecord> Records
@@ -42,18 +39,6 @@ namespace Poltergeist
         public void Save(LinkSessionRecord record)
         {
             Records[record.Id] = record;
-
-            if (Records.Count > MaxSessions)
-            {
-                foreach (var stale in Records.Values
-                    .OrderBy(r => r.LastSeenUtc)
-                    .Take(Records.Count - MaxSessions)
-                    .ToArray())
-                {
-                    Records.Remove(stale.Id);
-                }
-            }
-
             Persist();
         }
 
@@ -72,9 +57,10 @@ namespace Poltergeist
 
         private static Dictionary<string, LinkSessionRecord> Load()
         {
+            PlayerPrefsLinkStorage.ClearRecordsOfOlderVersions();
             try
             {
-                var json = PlayerPrefs.GetString(PrefsKey, "");
+                var json = PlayerPrefs.GetString(PlayerPrefsLinkStorage.SessionsKey, "");
                 if (!string.IsNullOrEmpty(json))
                 {
                     var records = JsonConvert.DeserializeObject<List<LinkSessionRecord>>(json);
@@ -93,7 +79,7 @@ namespace Poltergeist
 
         private void Persist()
         {
-            PlayerPrefs.SetString(PrefsKey, JsonConvert.SerializeObject(Records.Values.ToArray()));
+            PlayerPrefs.SetString(PlayerPrefsLinkStorage.SessionsKey, JsonConvert.SerializeObject(Records.Values.ToArray()));
             PlayerPrefs.Save();
         }
     }
