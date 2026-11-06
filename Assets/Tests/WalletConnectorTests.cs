@@ -2,12 +2,14 @@ using System;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using PhantasmaPhoenix.Protocol;
 
 namespace Phantasma.Tests
 {
     /// <summary>
     /// Covers the Link v5 side of the wallet connector: the answer of an operation reaches the
-    /// dispatcher once, however often the flow behind it calls back.
+    /// dispatcher once, however often the flow behind it calls back, and the operations that
+    /// prompt the user take turns.
     /// </summary>
     public class WalletConnectorTests
     {
@@ -19,16 +21,32 @@ namespace Phantasma.Tests
                 .FirstOrDefault(type => type != null);
         }
 
-        /// <summary>Wraps a callback the way every v5 operation of the connector wraps its done.</summary>
-        private static Action<string> AnswerOnce(Action<string> done)
+        private static Type ConnectorType => FindType("Poltergeist.WalletConnector");
+
+        private static object NewConnector()
         {
-            var type = FindType("Poltergeist.WalletConnector");
-            Assert.NotNull(type, "Failed to resolve Poltergeist.WalletConnector from Assembly-CSharp.");
-            var connector = Activator.CreateInstance(type);
-            var method = type.GetMethod("AnswerOnce", BindingFlags.NonPublic | BindingFlags.Instance)
-                .MakeGenericMethod(typeof(string));
-            return (Action<string>)method.Invoke(connector, new object[] { done });
+            Assert.NotNull(ConnectorType, "Failed to resolve Poltergeist.WalletConnector from Assembly-CSharp.");
+            return Activator.CreateInstance(ConnectorType);
         }
+
+        /// <summary>Wraps a callback the way every v5 operation of the connector wraps its done. An
+        /// operation that prompts the user also hands its turn on after the answer.</summary>
+        private static Action<string> AnswerOnce(object connector, Action<string> done, bool prompts = false)
+        {
+            var method = ConnectorType.GetMethod("AnswerOnce", BindingFlags.NonPublic | BindingFlags.Instance)
+                .MakeGenericMethod(typeof(string));
+            return (Action<string>)method.Invoke(connector, new object[] { done, prompts });
+        }
+
+        /// <summary>Starts a prompting operation the way the connector does: at once, or after the
+        /// open one has answered.</summary>
+        private static void PromptInTurn(object connector, Action start)
+        {
+            ConnectorType.GetMethod("PromptInTurn", BindingFlags.NonPublic | BindingFlags.Instance)
+                .Invoke(connector, new object[] { start });
+        }
+
+        private static Action<string> AnswerOnce(Action<string> done) => AnswerOnce(NewConnector(), done);
 
         // A flow that answers twice, for example a send that reports its result and then fails in
         // what it shows, must not make the dispatcher answer the dApp twice. The first answer stands.
@@ -48,6 +66,53 @@ namespace Phantasma.Tests
 
             Assert.AreEqual(1, answers);
             Assert.AreEqual("first", delivered);
+        }
+
+        // The wallet shows one prompt at a time, and a new prompt replaces the open one. A second
+        // request therefore waits until the first has answered; otherwise the first dApp would get
+        // "user rejected" from a prompt the user never saw to the end.
+        [Test]
+        public void PromptInTurn_StartsTheNextOperationAfterTheOpenOneAnswered()
+        {
+            var connector = NewConnector();
+            Action<string> firstDone = null;
+            var secondStarted = false;
+
+            PromptInTurn(connector, () => firstDone = AnswerOnce(connector, _ => { }, prompts: true));
+            PromptInTurn(connector, () => secondStarted = true);
+
+            Assert.NotNull(firstDone, "The first operation starts at once.");
+            Assert.IsFalse(secondStarted, "The second operation waits for the first answer.");
+
+            firstDone("answered");
+
+            Assert.IsTrue(secondStarted);
+        }
+
+        // The turn passes on only with an answer. No account manager runs in an EditMode test, so
+        // the start of SignMessage throws before it asks anything. The operation still answers the
+        // dApp with an internal failure, and the operation after it starts at once.
+        [Test]
+        public void PromptInTurn_AnOperationWhoseStartFailsStillHandsTheTurnOn()
+        {
+            var accountManagerType = FindType("Poltergeist.AccountManager");
+            Assert.NotNull(accountManagerType, "Failed to resolve Poltergeist.AccountManager from Assembly-CSharp.");
+            Assume.That(accountManagerType.GetProperty("Instance").GetValue(null), Is.Null, "The start of SignMessage throws only when no account manager runs.");
+
+            var connector = NewConnector();
+            LinkSignMessageResult answer = null;
+            var secondStarted = false;
+
+            ((IWalletLinkV5Ops)connector).SignMessage(
+                new LinkCaller { DappName = "Example dApp", Transport = LinkTransportKind.Loopback },
+                new byte[] { 1, 2, 3 },
+                string.Empty,
+                result => answer = result);
+            PromptInTurn(connector, () => secondStarted = true);
+
+            Assert.NotNull(answer, "The operation answers the dApp.");
+            Assert.AreEqual(LinkFailure.Internal, answer.Failure);
+            Assert.IsTrue(secondStarted, "The next operation starts at once.");
         }
     }
 }

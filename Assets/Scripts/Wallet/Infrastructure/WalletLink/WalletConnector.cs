@@ -63,9 +63,10 @@ namespace Poltergeist
         /// Returns the callback of a v5 operation wrapped the way the dispatcher needs it: the first
         /// answer reaches the dispatcher on the UI thread, which is the dispatch thread, and a later
         /// answer is dropped. The dispatcher answers the dApp from the callback, and until the
-        /// answer it holds the id of the request (spec §18.2).
+        /// answer it holds the id of the request (spec §18.2). An operation that prompts the user
+        /// (<paramref name="prompts"/>) hands its turn to the next waiting operation after the answer.
         /// </summary>
-        private Action<T> AnswerOnce<T>(Action<T> done)
+        private Action<T> AnswerOnce<T>(Action<T> done, bool prompts = false)
         {
             var answered = 0;
             return result =>
@@ -74,8 +75,56 @@ namespace Poltergeist
                 {
                     return;
                 }
-                RunOnUi(() => done(result));
+                RunOnUi(() =>
+                {
+                    try
+                    {
+                        done(result);
+                    }
+                    finally
+                    {
+                        if (prompts)
+                        {
+                            PromptAnswered();
+                        }
+                    }
+                });
             };
+        }
+
+        // One Link v5 operation asks the user at a time. The wallet shows one prompt at a time, and
+        // a new prompt replaces the open one, which would answer the first dApp with 4001 although
+        // the user decided nothing (spec §4, §10). The requests stay independent by their ids: the
+        // dispatcher waits for each answer, and a waiting operation starts when the open one has
+        // answered. Both methods run on the UI thread. The turn passes on only with an answer, so
+        // every operation that prompts answers an exception of its own start. An exception that left
+        // the start would keep every later approval waiting until the wallet restarts.
+        private readonly Queue<Action> _waitingPrompts = new Queue<Action>();
+        private bool _promptOpen;
+
+        /// <summary>Starts an operation that prompts the user, after the open one has answered.</summary>
+        private void PromptInTurn(Action start)
+        {
+            if (_promptOpen)
+            {
+                _waitingPrompts.Enqueue(start);
+                return;
+            }
+
+            _promptOpen = true;
+            start();
+        }
+
+        /// <summary>Hands the turn to the next waiting operation, or frees it.</summary>
+        private void PromptAnswered()
+        {
+            if (_waitingPrompts.Count > 0)
+            {
+                _waitingPrompts.Dequeue()();
+                return;
+            }
+
+            _promptOpen = false;
         }
 
         private async Task<(Hash hash, TransactionResult txResult, string error)> SendDraftAsync(WalletTransactionDraft draft, bool refreshBalanceAfterConfirmation = true)
@@ -851,7 +900,22 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.Connect(LinkCaller caller, Action<LinkConnectResult> done)
         {
-            done = AnswerOnce(done);
+            done = AnswerOnce(done, prompts: true);
+            PromptInTurn(() =>
+            {
+                try
+                {
+                    Connect(caller, done);
+                }
+                catch (Exception e)
+                {
+                    done(LinkConnectResult.Fail(LinkFailure.Internal, e.Message));
+                }
+            });
+        }
+
+        private void Connect(LinkCaller caller, Action<LinkConnectResult> done)
+        {
             // Reuse ONLY the shared consent prompt; the v5 session id is owned by the dispatcher, so
             // this path writes NO legacy dappTokens. The internal consent still speaks the legacy
             // contract version (it guards on it); the v5 protocol version was validated upstream.
@@ -920,15 +984,18 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.SendTransaction(LinkCaller caller, byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSendResult> done)
         {
-            done = AnswerOnce(done);
-            try
+            done = AnswerOnce(done, prompts: true);
+            PromptInTurn(() =>
             {
-                SendTransaction(serializedTx, format, kind, done);
-            }
-            catch (Exception e)
-            {
-                done(LinkSendResult.Fail(LinkFailure.Internal, e.Message));
-            }
+                try
+                {
+                    SendTransaction(serializedTx, format, kind, done);
+                }
+                catch (Exception e)
+                {
+                    done(LinkSendResult.Fail(LinkFailure.Internal, e.Message));
+                }
+            });
         }
 
         private void SendTransaction(byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSendResult> done)
@@ -968,15 +1035,18 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.SignTransaction(LinkCaller caller, byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSignTransactionResult> done)
         {
-            done = AnswerOnce(done);
-            try
+            done = AnswerOnce(done, prompts: true);
+            PromptInTurn(() =>
             {
-                SignTransaction(serializedTx, format, kind, done);
-            }
-            catch (Exception e)
-            {
-                done(LinkSignTransactionResult.Fail(LinkFailure.Internal, e.Message));
-            }
+                try
+                {
+                    SignTransaction(serializedTx, format, kind, done);
+                }
+                catch (Exception e)
+                {
+                    done(LinkSignTransactionResult.Fail(LinkFailure.Internal, e.Message));
+                }
+            });
         }
 
         private void SignTransaction(byte[] serializedTx, LinkTxFormat format, SignatureKind kind, Action<LinkSignTransactionResult> done)
@@ -1022,7 +1092,22 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.SignMessage(LinkCaller caller, byte[] message, string display, Action<LinkSignMessageResult> done)
         {
-            done = AnswerOnce(done);
+            done = AnswerOnce(done, prompts: true);
+            PromptInTurn(() =>
+            {
+                try
+                {
+                    SignMessage(message, display, done);
+                }
+                catch (Exception e)
+                {
+                    done(LinkSignMessageResult.Fail(LinkFailure.Internal, e.Message));
+                }
+            });
+        }
+
+        private void SignMessage(byte[] message, string display, Action<LinkSignMessageResult> done)
+        {
             var accountManager = AccountManager.Instance;
             var state = accountManager.CurrentState;
             if (state == null)
@@ -1325,7 +1410,24 @@ namespace Poltergeist
 
         void IWalletLinkV5Ops.ConfirmPairing(LinkPairingParams pairing, Action<LinkPairingDecision> done)
         {
-            done = AnswerOnce(done);
+            done = AnswerOnce(done, prompts: true);
+            PromptInTurn(() =>
+            {
+                try
+                {
+                    ConfirmPairing(pairing, done);
+                }
+                catch (Exception e)
+                {
+                    // Declined, as a pairing whose prompt fails: the endpoint drops it.
+                    Log.WriteWarning($"Pairing prompt failed: {e.Message}");
+                    done(LinkPairingDecision.Decline());
+                }
+            });
+        }
+
+        private void ConfirmPairing(LinkPairingParams pairing, Action<LinkPairingDecision> done)
+        {
             RunOnUi(() =>
             {
                 async Task AskPairingAsync()
