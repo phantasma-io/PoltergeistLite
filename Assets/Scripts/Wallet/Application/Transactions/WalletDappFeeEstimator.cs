@@ -36,17 +36,44 @@ namespace Poltergeist.Wallet
             var snapshot = await _dryRun.RequireGasConfigAsync();
 
             // The ceilings shown are the dapp's own, because those are the ones the chain will
-            // enforce. They are also the ones checked against the balance. The plan only sharpens
-            // the expected bill.
+            // enforce. The plan sharpens the expected bill, and it shows when the dapp offers less
+            // than the chain takes.
             var quote = WalletFeeEstimate.FromDeclaredCeilings(tx.maxGas, tx.maxData);
             if (TryPlanOffline(tx, snapshot, out var plan))
             {
                 quote = quote.WithExpectedBill(plan.ExpectedGasBill);
+                var shortOffer = DescribeShortOffer(tx, plan);
+                if (shortOffer != null)
+                {
+                    quote = quote.WithAbort(shortOffer);
+                }
             }
 
             // Runs the dry-run on the transaction exactly as the dapp built it, with its own
             // ceilings and its own expiry.
             return await _dryRun.RefineWithTier2Async(quote, tx, snapshot);
+        }
+
+        /// <summary>
+        /// Returns why a dapp's Carbon transaction cannot settle, when its gas offer is below the
+        /// bill of an exact plan. Returns null when the offer covers the plan, when the plan is only
+        /// a bound, or when the dapp left the gas offer at zero.
+        /// </summary>
+        /// <remarks>
+        /// The chain aborts a transaction whose offer is below its bill, and it bills the work done.
+        /// Where the node's dry run answers, its own verdict replaces this one. When the node gives
+        /// no answer, or refuses to run a large message, this is the only warning the user gets.
+        /// A gas offer of zero is left alone, because the send path prices such a message itself
+        /// before it signs it.
+        /// </remarks>
+        internal static string DescribeShortOffer(in TxMsg tx, FeePlan plan)
+        {
+            if (tx.maxGas == 0 || plan == null || !plan.Exact || plan.ExpectedGasBill <= tx.maxGas)
+            {
+                return null;
+            }
+
+            return "The fee this transaction offers is below what the network charges for it.";
         }
 
         /// <summary>

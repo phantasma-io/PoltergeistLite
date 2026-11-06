@@ -171,6 +171,13 @@ namespace Phantasma.Tests
             return AwaitEstimate(method.Invoke(estimator.Carbon, new object[] { tx, options }));
         }
 
+        /// <summary>Quotes a Carbon transaction a dapp built, the way the Link path does.</summary>
+        private static object EstimateDappCarbon(Estimators estimator, TxMsg tx)
+        {
+            var method = DappEstimatorType.GetMethod("EstimateDappCarbonAsync");
+            return AwaitEstimate(method.Invoke(estimator.Dapp, new object[] { tx }));
+        }
+
         /// <summary>Returns the placeholder signatures the estimator builds for its Tier-2 dry-run.</summary>
         private static Witness[] DummyWitnesses(TxMsg tx)
         {
@@ -1197,6 +1204,68 @@ namespace Phantasma.Tests
             Assert.AreEqual(Prop<ulong>(planned, "ExpectedGasBill"), Prop<ulong>(refused, "ExpectedGasBill"));
             Assert.AreEqual(Prop<bool>(planned, "IsExact"), Prop<bool>(refused, "IsExact"),
                 "the refusal does not turn the plan into a bound");
+        }
+
+        // A dapp built with an older SDK can offer less gas than the chain charges. The wallet's
+        // own plan of a KCAL transfer is exact, so it knows such a transaction aborts. When the node
+        // gives no answer, or refuses to run the message, that plan is the only thing that can warn
+        // the user. Here the offer is one kcal-base short.
+        [Test]
+        public void DappCarbon_AnOfferBelowTheExactPlanWarns()
+        {
+            var planned = Prop<ulong>(EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2), MakeTransfer("dapp")), "MaxGas");
+            var tx = MakeTransfer("dapp");
+            tx.maxGas = planned - 1;
+
+            foreach (var node in new[] { NoTier2, TooHeavyNode })
+            {
+                var quote = EstimateDappCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", node), tx);
+
+                Assert.AreEqual("ExpectedToFail", WarningOf(quote));
+                StringAssert.Contains("below what the network charges", Prop<string>(quote, "AbortReason"));
+                Assert.AreEqual(planned - 1, Prop<ulong>(quote, "MaxGas"), "the dapp's own ceiling is never changed");
+            }
+        }
+
+        // An offer that covers the plan carries no warning. An offer left at zero carries none
+        // either, because the send path prices such a message itself before it signs it.
+        [Test]
+        public void DappCarbon_AnOfferThatCoversThePlanOrIsZeroDoesNotWarn()
+        {
+            var planned = Prop<ulong>(EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2), MakeTransfer("dapp")), "MaxGas");
+            foreach (var offer in new[] { planned, 0UL })
+            {
+                var tx = MakeTransfer("dapp");
+                tx.maxGas = offer;
+
+                var quote = EstimateDappCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2), tx);
+
+                Assert.AreEqual("None", WarningOf(quote), $"offer {offer}");
+            }
+        }
+
+        // Where the node answers, its own verdict is shown, in its own words, in place of the
+        // warning the plan gave.
+        [Test]
+        public void DappCarbon_TheNodesVerdictReplacesTheWarningOfThePlan()
+        {
+            var planned = Prop<ulong>(EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2), MakeTransfer("dapp")), "MaxGas");
+            var tx = MakeTransfer("dapp");
+            tx.maxGas = planned - 1;
+            var aborting = new Func<string, Task<EstimateTransactionResult>>(_ => Task.FromResult(new EstimateTransactionResult
+            {
+                WouldAbort = true,
+                AbortReason = "gas fees",
+                GasBillKcalBase = "0",
+                DataRows = "0",
+                DataEscrowAtoms = "0",
+                DataRefundAtoms = "0"
+            }));
+
+            var quote = EstimateDappCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", aborting), tx);
+
+            Assert.AreEqual("ExpectedToFail", WarningOf(quote));
+            Assert.AreEqual("gas fees", Prop<string>(quote, "AbortReason"));
         }
 
         // Nothing but the node can price a script. When the node refuses to dry-run a script a dapp
