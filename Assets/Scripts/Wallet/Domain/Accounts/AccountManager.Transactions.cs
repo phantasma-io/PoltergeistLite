@@ -86,6 +86,14 @@ namespace Poltergeist
 
                                 callback(Hash.Null, ex.Message);
                             }
+                            catch (Exception ex)
+                            {
+                                // Building or signing the transaction can fail before any request
+                                // goes out. The caller waits for this callback, so it is answered
+                                // here as well.
+                                Log.WriteWarning($"Sending the script transaction failed: {ex}");
+                                callback(Hash.Null, ex.Message);
+                            }
 
                             break;
                         }
@@ -168,6 +176,15 @@ namespace Poltergeist
                             {
                                 RotateRpcOnWebError(ex);
 
+                                callback(Hash.Null, ex.Message);
+                            }
+                            catch (Exception ex)
+                            {
+                                // Signing can fail before any request goes out, for example when
+                                // the gas configuration cannot be read after a change of endpoint.
+                                // The caller waits for this callback, so it is answered here as
+                                // well.
+                                Log.WriteWarning($"Sending the Carbon transaction failed: {ex}");
                                 callback(Hash.Null, ex.Message);
                             }
 
