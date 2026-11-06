@@ -41,11 +41,21 @@ namespace Poltergeist
             // dispatcher while remaining a WalletLink for the legacy one; both reuse the same
             // internal wallet logic. Sessions persist via PlayerPrefs (spec §7 resume).
             _sessionStore = new PlayerPrefsLinkSessionStore();
-            _walletLinkV5 = new WalletLinkV5(PhantasmaLink, _sessionStore);
-            server = new LinkServer(PhantasmaLink, _walletLinkV5);
+            _walletLinkV5 = new WalletLinkV5(PhantasmaLink, _sessionStore, new WalletLinkV5Options
+            {
+                ServedTransports = ServedTransports(),
+            });
+            // A phone lists no loopback (spec §11), so its loopback server carries the legacy
+            // protocol alone, and what the wallet serves agrees with what it lists.
+            server = Application.isMobilePlatform
+                ? new LinkServer(PhantasmaLink)
+                : new LinkServer(PhantasmaLink, _walletLinkV5);
 
             var pairingStore = new PlayerPrefsLinkPairingStore();
             RelayClient = CreateRelayClient(_walletLinkV5, pairingStore);
+            // The client reconnects on its own, so a refused frame or subscription has no other
+            // visible symptom (spec §16). The event arrives on the UI thread.
+            RelayClient.Failed += OnRelayFailed;
 
             // v5 deeplink endpoint (spec §17): pairing + encrypted request URLs delivered by the
             // OS (Android intents / iOS universal links). Pairings persist via PlayerPrefs. The log
@@ -68,6 +78,31 @@ namespace Poltergeist
             ConfigureEditorDeeplinkSim();
 
             server.Start();
+        }
+
+        // The transports this build serves (spec §6, §11). A phone has no desktop browser next to
+        // it, so it lists deep links and the relay; a desktop and the Editor list loopback too.
+        private static LinkTransportKind[] ServedTransports()
+        {
+            return Application.isMobilePlatform
+                ? new[] { LinkTransportKind.Deeplink, LinkTransportKind.Relay }
+                : new[] { LinkTransportKind.Loopback, LinkTransportKind.Deeplink, LinkTransportKind.Relay };
+        }
+
+        // Tells the user what the relay refused. A refused subscription ends the pairing, and so
+        // does a refused frame that carried the session to the dApp: the dApp has to pair again.
+        private static void OnRelayFailed(LinkRelayFailure failure)
+        {
+            var dapp = string.IsNullOrEmpty(failure.DappName) ? "a dApp" : $"\"{failure.DappName}\"";
+            var refused = failure.Kind == LinkRelayFailureKind.SubscriptionRefused
+                ? "refused the subscription of"
+                : "refused a message for";
+            var text = $"The Link relay {refused} {dapp} ({failure.Code}): {failure.Message}";
+            if (failure.PairingEnded)
+            {
+                text += "\nThe pairing has ended. Pair the dApp again.";
+            }
+            WalletApplicationContext.Instance.Messages.Push(text, "Phantasma Link", MessageKind.Error);
         }
 
         // v5 relay client (spec §16): outbound WebSocket for pairings that carry a relay URL
@@ -139,6 +174,12 @@ namespace Poltergeist
         private void OnDestroy()
         {
             Application.deepLinkActivated -= OnDeepLink;
+            if (RelayClient != null)
+            {
+                RelayClient.Failed -= OnRelayFailed;
+            }
+            // The endpoint listens to the dispatcher's session events; it stops with the host.
+            DeeplinkEndpoint?.Dispose();
             RelayClient?.Dispose();
             server?.Stop();
             if (Instance == this)
