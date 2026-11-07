@@ -77,7 +77,7 @@ namespace Poltergeist
         private readonly object _nftRefreshLock = new object();
         private readonly Dictionary<(PlatformKind platform, string symbol), int> _nftRefreshCounts = new();
         private Dictionary<PlatformKind, HistoryEntry[]> _history = new Dictionary<PlatformKind, HistoryEntry[]>();
-        public Dictionary<PlatformKind, RefreshStatus> _refreshStatus = new Dictionary<PlatformKind, RefreshStatus>();
+        private readonly Dictionary<PlatformKind, RefreshStatus> _refreshStatus = new Dictionary<PlatformKind, RefreshStatus>();
 
         // Counts up whenever the selected account changes. An answer that arrives late can then be
         // recognised as belonging to an account the user has left.
