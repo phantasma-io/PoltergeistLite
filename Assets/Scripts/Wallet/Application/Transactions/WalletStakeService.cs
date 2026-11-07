@@ -15,12 +15,16 @@ namespace Poltergeist.Wallet
     public sealed class WalletStakeService
     {
         private readonly Func<AccountManager> _accountProvider;
+        // Refuses a draft whose gas offer the KCAL balance does not cover, as the transfer services
+        // do. The chain holds the whole offer back before a script runs.
+        private readonly WalletFeeRequirement _feeRequirement;
         // TEMP: shortened cooldown for testing; production cooldown is 86400 (24h).
         private const uint UnstakeCooldownSeconds = 60;
 
-        public WalletStakeService(Func<AccountManager> accountProvider)
+        public WalletStakeService(Func<AccountManager> accountProvider, WalletFeeRequirement feeRequirement)
         {
             _accountProvider = accountProvider ?? throw new ArgumentNullException(nameof(accountProvider));
+            _feeRequirement = feeRequirement ?? throw new ArgumentNullException(nameof(feeRequirement));
         }
 
         public ValidationResult GetUnstakeAvailability()
@@ -194,6 +198,12 @@ namespace Poltergeist.Wallet
                     return sb.EndScript();
                 });
 
+            var fuelError = _feeRequirement.DescribeMissingFuel(fee);
+            if (fuelError != null)
+            {
+                return WalletTransactionDraftResult.Fail(fuelError);
+            }
+
             var plan = WalletTransactionDraft.ForSingleScript($"Stake {WalletAmountFormatter.Format(amount, decimals, accountManager.Settings.balanceDisplayPrecision)} SOUL", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, amount);
         }
@@ -234,6 +244,12 @@ namespace Poltergeist.Wallet
                     return sb.EndScript();
                 });
 
+            var fuelError = _feeRequirement.DescribeMissingFuel(fee);
+            if (fuelError != null)
+            {
+                return WalletTransactionDraftResult.Fail(fuelError);
+            }
+
             var plan = WalletTransactionDraft.ForSingleScript($"Unstake {WalletAmountFormatter.Format(amount, decimals, accountManager.Settings.balanceDisplayPrecision)} SOUL", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, amount);
         }
@@ -271,6 +287,12 @@ namespace Poltergeist.Wallet
                     sb.SpendGas(address);
                     return sb.EndScript();
                 });
+
+            var fuelError = _feeRequirement.DescribeMissingFuel(fee);
+            if (fuelError != null)
+            {
+                return WalletTransactionDraftResult.Fail(fuelError);
+            }
 
             var decimals = Tokens.GetTokenDecimals("KCAL", accountManager.CurrentPlatform);
             var plan = WalletTransactionDraft.ForSingleScript($"Claim {WalletAmountFormatter.Format(claimableAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {DomainSettings.FuelTokenSymbol}", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
@@ -311,6 +333,12 @@ namespace Poltergeist.Wallet
                     sb.SpendGas(address);
                     return sb.EndScript();
                 });
+
+            var fuelError = _feeRequirement.DescribeMissingFuel(fee);
+            if (fuelError != null)
+            {
+                return WalletTransactionDraftResult.Fail(fuelError);
+            }
 
             var plan = WalletTransactionDraft.ForSingleScript("Claim SM reward", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan);

@@ -37,10 +37,10 @@ namespace Poltergeist.Wallet
             HistoryPresenter = new WalletHistoryPresenter(HistoryViewBuilder, HistoryViewState, Data, () => AccountManager.Instance);
             FeeRequirement = new WalletFeeRequirement(() => AccountManager.Instance);
             TransferService = new WalletTransferService(() => AccountManager.Instance, FeeRequirement);
-            StakeService = new WalletStakeService(() => AccountManager.Instance);
+            StakeService = new WalletStakeService(() => AccountManager.Instance, FeeRequirement);
             BurnService = new WalletBurnService(() => AccountManager.Instance, NftTransactions, FeeRequirement);
             NftTransferService = new WalletNftTransferService(() => AccountManager.Instance, NftTransactions, FeeRequirement);
-            AccountAdminService = new WalletAccountAdminService(() => AccountManager.Instance);
+            AccountAdminService = new WalletAccountAdminService(() => AccountManager.Instance, FeeRequirement);
             AmountValidator = new WalletAmountValidator(() => AccountManager.Instance);
             AuthService = new WalletAuthService(() => AccountManager.Instance);
             SettingsService = new WalletSettingsService(() => AccountManager.Instance);

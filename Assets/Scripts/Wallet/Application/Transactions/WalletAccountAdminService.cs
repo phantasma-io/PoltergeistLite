@@ -14,10 +14,14 @@ namespace Poltergeist.Wallet
     public sealed class WalletAccountAdminService
     {
         private readonly Func<AccountManager> _accountProvider;
+        // Refuses a draft whose gas offer the KCAL balance does not cover, as the transfer services
+        // do. The chain holds the whole offer back before a script runs.
+        private readonly WalletFeeRequirement _feeRequirement;
 
-        public WalletAccountAdminService(Func<AccountManager> accountProvider)
+        public WalletAccountAdminService(Func<AccountManager> accountProvider, WalletFeeRequirement feeRequirement)
         {
             _accountProvider = accountProvider ?? throw new ArgumentNullException(nameof(accountProvider));
+            _feeRequirement = feeRequirement ?? throw new ArgumentNullException(nameof(feeRequirement));
         }
 
         public async Task<WalletTransactionDraftResult> BuildMigrateDraftAsync(Address targetAddress)
@@ -60,6 +64,12 @@ namespace Poltergeist.Wallet
                         sb.SpendGas(source);
                         return sb.EndScript();
                     });
+
+                var fuelError = _feeRequirement.DescribeMissingFuel(fee);
+                if (fuelError != null)
+                {
+                    return WalletTransactionDraftResult.Fail(fuelError);
+                }
 
                 var plan = WalletTransactionDraft.ForSingleScript("Migrate account", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
                 return WalletTransactionDraftResult.CreateSuccess(plan);
@@ -114,6 +124,12 @@ namespace Poltergeist.Wallet
                     },
                     NativeFeeKind.RegisterName,
                     new NativeFeeParams { NameLength = name.Length });
+
+                var fuelError = _feeRequirement.DescribeMissingFuel(fee);
+                if (fuelError != null)
+                {
+                    return WalletTransactionDraftResult.Fail(fuelError);
+                }
 
                 var plan = WalletTransactionDraft.ForSingleScript($"Register address name\nName: {name}\nAddress: {addressText}?", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
                 return WalletTransactionDraftResult.CreateSuccess(plan);
