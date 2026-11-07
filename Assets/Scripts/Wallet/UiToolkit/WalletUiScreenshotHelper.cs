@@ -6,6 +6,7 @@ using System;
 using System.Collections;
 using System.IO;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using PhantasmaPhoenix.Unity.Core.Logging;
 
 namespace Poltergeist.UiToolkit
@@ -36,9 +37,13 @@ namespace Poltergeist.UiToolkit
                 return;
             }
 
-            var ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
-            var shift = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
-            if (!ctrl || !shift || !Input.GetKeyDown(KeyCode.S))
+            // The project runs the Input System alone, so the old Input class would throw here.
+            // Keyboard.current is null when no keyboard is connected.
+            var keyboard = Keyboard.current;
+            if (keyboard == null
+                || !keyboard.ctrlKey.isPressed
+                || !keyboard.shiftKey.isPressed
+                || !keyboard.sKey.wasPressedThisFrame)
             {
                 return;
             }

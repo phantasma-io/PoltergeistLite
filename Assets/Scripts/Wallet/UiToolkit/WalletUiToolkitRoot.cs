@@ -13,6 +13,7 @@ using PhantasmaPhoenix.Unity.Core.Logging;
 using Poltergeist.UiToolkit.History;
 using Poltergeist.UiToolkit.Settings;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
 using PhantasmaPhoenix.Core;
 using PhantasmaPhoenix.Protocol;
 using System.Linq;
@@ -346,10 +347,13 @@ namespace Poltergeist.UiToolkit
             var go = new GameObject("EventSystem_UITK");
             DontDestroyOnLoad(go);
             var es = go.AddComponent<EventSystem>();
-            // Prefer standalone input to avoid Input System dependency surprises; add if missing.
-            if (go.GetComponent<StandaloneInputModule>() == null)
+            // The project runs the Input System alone. StandaloneInputModule reads the old Input class,
+            // and that class throws in this mode. This fallback therefore adds the module that the
+            // EventSystem of the main scene carries. Added from code, it takes the package's default
+            // UI actions.
+            if (go.GetComponent<InputSystemUIInputModule>() == null)
             {
-                go.AddComponent<StandaloneInputModule>();
+                go.AddComponent<InputSystemUIInputModule>();
             }
 
             Log.Write($"{LogPrefix}EventSystem created for UITK (id={es.GetEntityId()}).");
