@@ -41,9 +41,11 @@ namespace Poltergeist.Wallet
         // it behaves the same way against both nodes.
         private const int MaxPayloadBytes = 255;
 
-        // The lifetime given to the copy used for the dry-run. Without it the simulation would
-        // reject the transaction as expired. It is cut down to the expiry window of the chain if
-        // that window is shorter. The real transaction gets its expiry when it is signed, not here.
+        // The lifetime given to the copy used for the dry-run. The node does not check an expiry of
+        // zero, so the copy would pass without one. It carries a lifetime all the same, because the
+        // transaction that is sent carries one. The node refuses an expiry beyond the expiry window
+        // of the chain, so the lifetime is cut down to that window if the window is shorter.
+        // The real transaction gets its expiry when it is signed, not here.
         private static readonly TimeSpan EstimateExpiry = TimeSpan.FromMinutes(5);
 
         // The text the RPC puts in its error when the node cut a dry run off at its work budget.
@@ -362,9 +364,8 @@ namespace Poltergeist.Wallet
             return SmallString.FromBytes(payloadBytes, 0, payloadBytes.Length);
         }
 
-        // Refuses a payload the transaction cannot carry. A script that cannot be read is refused
-        // the same way, because both are the caller handing over something unusable. The name of
-        // the argument is left out, because the draft builders show this message to the user.
+        // Refuses a payload the transaction cannot carry. The message names no argument, because
+        // the draft builders show it to the user.
         internal static void RequirePayloadFits(byte[] payloadBytes)
         {
             var tooLong = DescribeOversizedPayload(payloadBytes);

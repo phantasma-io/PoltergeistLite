@@ -122,8 +122,9 @@ namespace Poltergeist.Wallet
 
             var tier1 = NativeFeeEstimator.EstimateNativeFee(kind, snapshot.Config, inputs);
             // The margin is applied before the script is built, because a script declares its own
-            // ceiling and cannot be changed afterwards. BuildScriptWithGasAsync takes the limit for
-            // the final script from this estimate.
+            // ceiling and cannot be changed afterwards. BuildScriptWithGasAsync builds the final
+            // script with this limit when the node does not price the script. When the node prices
+            // it, the node's ceiling replaces this one.
             var estimate = WithOfferMargin(WalletFeeEstimate.FromScriptBudget(tier1.MaxGas, tier1.MaxData, tier1.ExpectedGasBill));
 
             if (gasFromPublicKey == null)
