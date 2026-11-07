@@ -84,14 +84,32 @@ namespace Poltergeist.UiToolkit
             {
                 var callbacks = new UnityEngine.Android.PermissionCallbacks();
                 callbacks.PermissionGranted += _ => StartCamera();
-                callbacks.PermissionDenied += _ => SetStatus("Camera permission denied. Cancel and grant it to scan.");
-                callbacks.PermissionDeniedAndDontAskAgain += _ => SetStatus("Camera permission denied. Enable it in system settings.");
+                callbacks.PermissionDenied += _ => SetStatus(CameraDeniedStatus());
+                // The user closed the system dialog without an answer. Android shows the dialog
+                // again the next time the scanner opens.
+                callbacks.PermissionRequestDismissed += _ => SetStatus("Camera permission was not granted. Cancel and grant it to scan.");
                 UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Camera, callbacks);
                 return;
             }
 #endif
             StartCamera();
         }
+
+#if UNITY_ANDROID && !UNITY_EDITOR
+        /// <summary>
+        /// Returns the hint for a denied camera permission. Android stops showing its dialog after
+        /// the user denies the permission for good. The hint then points to the system settings.
+        /// </summary>
+        private static string CameraDeniedStatus()
+        {
+            // After a denial, ShouldShowRequestPermissionRationale is false only when Android will
+            // not show the dialog again. Unity marks its PermissionDeniedAndDontAskAgain event as
+            // unreliable and points to this check instead.
+            return UnityEngine.Android.Permission.ShouldShowRequestPermissionRationale(UnityEngine.Android.Permission.Camera)
+                ? "Camera permission denied. Cancel and grant it to scan."
+                : "Camera permission denied. Enable it in system settings.";
+        }
+#endif
 
         private void StartCamera()
         {
