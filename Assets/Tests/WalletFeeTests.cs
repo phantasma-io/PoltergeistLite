@@ -1257,7 +1257,7 @@ namespace Phantasma.Tests
         }
 
         // An offer that covers the plan carries no warning. An offer left at zero carries none
-        // either, because the send path prices such a message itself before it signs it.
+        // either: the quote uses the offer the SDK plans for it before it signs it.
         [Test]
         public void DappCarbon_AnOfferThatCoversThePlanOrIsZeroDoesNotWarn()
         {
@@ -1271,6 +1271,39 @@ namespace Phantasma.Tests
 
                 Assert.AreEqual("None", WarningOf(quote), $"offer {offer}");
             }
+        }
+
+        // A dapp on the legacy Link protocol can leave the gas offer at zero, and the SDK plans the
+        // message before it signs it. The quote and the dry run use that planned offer. A dry run
+        // of the offer of zero would report a failure for a message that is never sent.
+        [Test]
+        public void DappCarbon_AnOfferOfZeroIsQuotedAndDryRunWithThePlannedOffer()
+        {
+            var planned = Prop<ulong>(EstimateCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", NoTier2), MakeTransfer("dapp")), "MaxGas");
+            var offers = new System.Collections.Generic.List<ulong>();
+            var tx = MakeTransfer("dapp");
+            tx.maxGas = 0;
+
+            var quote = EstimateDappCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(offers)), tx);
+
+            Assert.AreEqual(new[] { planned }, offers.ToArray(), "the node is asked about the planned offer");
+            Assert.AreEqual(planned, Prop<ulong>(quote, "MaxGas"), "the prompt shows the planned offer");
+            Assert.AreEqual(NodeBill, Prop<ulong>(quote, "ExpectedGasBill"));
+            Assert.AreEqual("None", WarningOf(quote));
+        }
+
+        // A message that leaves its offer at zero and that the planner cannot price offline gets
+        // no quote. An NFT burn is one: its price depends on what the NFT holds, which the SDK reads
+        // from the chain only when it signs the message.
+        [Test]
+        public void DappCarbon_AnOfferOfZeroThePlannerCannotPriceGetsNoQuote()
+        {
+            var burn = MakeTransfer("dapp");
+            burn.type = TxTypes.BurnNonFungible;
+            burn.msg = new TxMsgBurnNonFungible { tokenId = CustomTokenId, instanceId = 1 };
+            burn.maxGas = 0;
+
+            Assert.Throws<InvalidOperationException>(() => EstimateDappCarbon(MakeEstimator(DefaultProvider(), "PGLTEST", CompletingNode(new System.Collections.Generic.List<ulong>())), burn));
         }
 
         // Where the node answers, its own verdict is shown, in its own words, in place of the

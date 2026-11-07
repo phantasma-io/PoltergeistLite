@@ -7,8 +7,8 @@ using PhantasmaPhoenix.Unity.Core.Logging;
 namespace Poltergeist.Wallet
 {
     /// <summary>
-    /// Quotes the transactions a dapp built and sent through Phantasma Link. The dapp's own
-    /// ceilings are never changed. The quote is what the prompt that asks the user shows.
+    /// Quotes the transactions a dapp built and sent through Phantasma Link, with the ceilings they
+    /// are signed with. The quote is what the prompt that asks the user shows.
     /// </summary>
     public sealed class WalletDappFeeEstimator
     {
@@ -20,8 +20,8 @@ namespace Poltergeist.Wallet
         }
 
         /// <summary>
-        /// Quotes a Carbon transaction a dapp sent. The dapp's own ceilings are never changed. This
-        /// only produces the numbers shown on the prompt that asks the user to allow it.
+        /// Quotes a Carbon transaction a dapp sent, as the wallet will sign it. This only produces
+        /// the numbers shown on the prompt that asks the user to allow it.
         /// </summary>
         /// <remarks>
         /// A message whose operation the planner knows is priced with that operation. Pricing one
@@ -30,16 +30,34 @@ namespace Poltergeist.Wallet
         /// A Call, a Trade or a script cannot be priced here at all, because the wallet cannot see
         /// what someone else's code does. Their quote is the ceiling the transaction itself
         /// declares, shown with "up to" in front, until the Tier-2 dry-run sharpens it.
+        /// A dapp that leaves the gas offer at zero asks the wallet to price the message. The send
+        /// path signs it through the SDK's SignAndSendCarbonTransaction, which plans such a message
+        /// with FeePlanner first. The quote applies that same plan, so the prompt and the dry run see
+        /// the message that is signed. A dry run of the offer of zero would report a failure for a
+        /// message that is never sent. The Link v5 paths refuse such a message before this point.
         /// </remarks>
+        /// <exception cref="InvalidOperationException">The gas offer is zero, and the planner
+        /// cannot price the message offline, as an NFT burn whose contents only the chain knows.
+        /// The SDK reads them from the chain when it signs the message.</exception>
         public async Task<WalletFeeEstimate> EstimateDappCarbonAsync(TxMsg tx)
         {
             var snapshot = await _dryRun.RequireGasConfigAsync();
+            var planned = TryPlanOffline(tx, snapshot, out var plan);
+            if (tx.maxGas == 0)
+            {
+                if (!planned)
+                {
+                    throw new InvalidOperationException("This transaction leaves its fee to the wallet and cannot be priced before it is signed.");
+                }
 
-            // The ceilings shown are the dapp's own, because those are the ones the chain will
-            // enforce. The plan sharpens the expected bill, and it shows when the dapp offers less
-            // than the chain takes.
+                tx = plan.Apply(tx);
+            }
+
+            // The ceilings shown are the ones the chain will enforce: the dapp's own, or the
+            // planned ones when the dapp left the offer at zero. The plan sharpens the expected
+            // bill, and it shows when the dapp offers less than the chain takes.
             var quote = WalletFeeEstimate.FromDeclaredCeilings(tx.maxGas, tx.maxData);
-            if (TryPlanOffline(tx, snapshot, out var plan))
+            if (planned)
             {
                 quote = quote.WithExpectedBill(plan.ExpectedGasBill);
                 var shortOffer = DescribeShortOffer(tx, plan);
@@ -49,8 +67,7 @@ namespace Poltergeist.Wallet
                 }
             }
 
-            // Runs the dry-run on the transaction exactly as the dapp built it, with its own
-            // ceilings and its own expiry.
+            // Runs the dry-run on the transaction the wallet will sign, with the dapp's own expiry.
             return await _dryRun.RefineWithTier2Async(quote, tx, snapshot);
         }
 
@@ -63,8 +80,8 @@ namespace Poltergeist.Wallet
         /// The chain aborts a transaction whose offer is below its bill, and it bills the work done.
         /// Where the node's dry run answers, its own verdict replaces this one. When the node gives
         /// no answer, or refuses to run a large message, this is the only warning the user gets.
-        /// A gas offer of zero is left alone, because the send path prices such a message itself
-        /// before it signs it.
+        /// A gas offer of zero is left alone. <see cref="EstimateDappCarbonAsync"/> quotes such a
+        /// message with the offer the planner sets, the one the send path signs.
         /// </remarks>
         internal static string DescribeShortOffer(in TxMsg tx, FeePlan plan)
         {
@@ -87,7 +104,9 @@ namespace Poltergeist.Wallet
         /// on a transaction it did not build itself. The second is a transaction type the planner
         /// has no model for.
         /// Neither one is an error. The dapp declared its ceilings, the prompt shows them with
-        /// "up to" in front, and the Tier-2 dry-run sharpens them where the node serves one.
+        /// "up to" in front, and the Tier-2 dry-run sharpens them where the node serves one. A
+        /// message that leaves its gas offer at zero declared none, and it gets no quote, see
+        /// <see cref="EstimateDappCarbonAsync"/>.
         /// </remarks>
         private static bool TryPlanOffline(in TxMsg tx, WalletGasConfigSnapshot snapshot, out FeePlan plan)
         {
@@ -98,7 +117,7 @@ namespace Poltergeist.Wallet
             }
             catch (Exception ex)
             {
-                Log.Write($"A dapp transaction could not be priced offline, showing its declared ceilings: {ex.Message}");
+                Log.Write($"A dapp transaction could not be priced offline: {ex.Message}");
                 plan = null;
                 return false;
             }
