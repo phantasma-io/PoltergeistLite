@@ -168,7 +168,6 @@ namespace Phantasma.Tests
 
         private class Keys
         {
-            public ECDsaCurve Curve;
             public byte[] PrivKey;
             public byte[] PubKeyCompressed;
             public byte[] PubKeyUncompressed;
