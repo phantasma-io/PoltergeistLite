@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using PhantasmaPhoenix.Protocol;
@@ -14,15 +13,7 @@ namespace Phantasma.Tests
     /// </summary>
     public class WalletConnectorTests
     {
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
-
-        private static Type ConnectorType => FindType("Poltergeist.WalletConnector");
+        private static Type ConnectorType => LoadedTypes.Find("Poltergeist.WalletConnector");
 
         private static object NewConnector()
         {
@@ -96,7 +87,7 @@ namespace Phantasma.Tests
         [Test]
         public void PromptInTurn_AnOperationWhoseStartFailsStillHandsTheTurnOn()
         {
-            var accountManagerType = FindType("Poltergeist.AccountManager");
+            var accountManagerType = LoadedTypes.Find("Poltergeist.AccountManager");
             Assert.NotNull(accountManagerType, "Failed to resolve Poltergeist.AccountManager from Assembly-CSharp.");
             Assume.That(accountManagerType.GetProperty("Instance").GetValue(null), Is.Null, "The start of SignMessage throws only when no account manager runs.");
 

@@ -16,15 +16,7 @@ namespace Phantasma.Tests
     /// </summary>
     public class WalletTextFormatterTests
     {
-        private static Type WalletTextFormatterType => FindType("Poltergeist.Wallet.WalletTextFormatter");
-
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
+        private static Type WalletTextFormatterType => LoadedTypes.Find("Poltergeist.Wallet.WalletTextFormatter");
 
         private static string Describe(VmValue value)
         {

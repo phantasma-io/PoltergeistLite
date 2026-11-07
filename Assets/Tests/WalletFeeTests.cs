@@ -76,19 +76,11 @@ namespace Phantasma.Tests
             };
         }
 
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
-
-        private static Type ProviderType => FindType("Poltergeist.WalletGasConfigProvider");
-        private static Type DryRunType => FindType("Poltergeist.Wallet.WalletFeeDryRun");
-        private static Type CarbonEstimatorType => FindType("Poltergeist.Wallet.WalletCarbonFeeEstimator");
-        private static Type ScriptEstimatorType => FindType("Poltergeist.Wallet.WalletScriptFeeEstimator");
-        private static Type DappEstimatorType => FindType("Poltergeist.Wallet.WalletDappFeeEstimator");
+        private static Type ProviderType => LoadedTypes.Find("Poltergeist.WalletGasConfigProvider");
+        private static Type DryRunType => LoadedTypes.Find("Poltergeist.Wallet.WalletFeeDryRun");
+        private static Type CarbonEstimatorType => LoadedTypes.Find("Poltergeist.Wallet.WalletCarbonFeeEstimator");
+        private static Type ScriptEstimatorType => LoadedTypes.Find("Poltergeist.Wallet.WalletScriptFeeEstimator");
+        private static Type DappEstimatorType => LoadedTypes.Find("Poltergeist.Wallet.WalletDappFeeEstimator");
 
         /// <summary>Provider over a canned fetch and a controllable clock; no network involved.</summary>
         private static object MakeProvider(Func<Task<GasConfigResult>> fetch, Func<DateTime> clock)
@@ -154,7 +146,7 @@ namespace Phantasma.Tests
         /// <summary>Adds up estimates the way a draft split into several transactions does.</summary>
         private static object AddUp(params object[] parts)
         {
-            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var estimateType = LoadedTypes.Find("Poltergeist.Wallet.WalletFeeEstimate");
             var list = (System.Collections.IList)Activator.CreateInstance(
                 typeof(System.Collections.Generic.List<>).MakeGenericType(estimateType));
             foreach (var part in parts)
@@ -192,8 +184,8 @@ namespace Phantasma.Tests
             return AwaitEstimate(method.Invoke(estimator.Script, new object[] { "testnet", "main", script, payload, gasFrom, kind, p }));
         }
 
-        private static Type RequirementType => FindType("Poltergeist.Wallet.WalletFeeRequirement");
-        private static Type OrchestratorType => FindType("Poltergeist.Wallet.WalletTransactionOrchestrator");
+        private static Type RequirementType => LoadedTypes.Find("Poltergeist.Wallet.WalletFeeRequirement");
+        private static Type OrchestratorType => LoadedTypes.Find("Poltergeist.Wallet.WalletTransactionOrchestrator");
 
         // KCAL has 10 decimals and SOUL has 8. The tests state them, so no token list has to be
         // loaded.
@@ -224,7 +216,7 @@ namespace Phantasma.Tests
         /// </summary>
         private static object AbortedDappQuote(string reason, ulong maxGas, ulong maxData, ulong expectedBill)
         {
-            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var estimateType = LoadedTypes.Find("Poltergeist.Wallet.WalletFeeEstimate");
             var quote = estimateType.GetMethod("FromDeclaredCeilings").Invoke(null, new object[] { maxGas, maxData });
             quote = estimateType.GetMethod("WithExpectedBill").Invoke(quote, new object[] { expectedBill });
             return estimateType.GetMethod("WithAbort").Invoke(quote, new object[] { reason });
@@ -674,7 +666,7 @@ namespace Phantasma.Tests
         [Test]
         public void NativeTransfer_CarriesAmountsUpToTheSignedLimit()
         {
-            var fits = FindType("Poltergeist.Wallet.WalletTransferService")
+            var fits = LoadedTypes.Find("Poltergeist.Wallet.WalletTransferService")
                 .GetMethod("FitsNativeTransfer", BindingFlags.NonPublic | BindingFlags.Static);
             Assert.NotNull(fits, "Failed to find WalletTransferService.FitsNativeTransfer.");
             bool Fits(BigInteger amount) => (bool)fits.Invoke(null, new object[] { amount });
@@ -785,12 +777,12 @@ namespace Phantasma.Tests
         public void AbortVerdict_ADappTransactionIsAskedAboutToo()
         {
             var quote = AbortedDappQuote("Constraint failed: balance too low", 5_000_000_000, 200_000, 1_000_000);
-            var draftType = FindType("Poltergeist.Wallet.WalletTransactionDraft");
+            var draftType = LoadedTypes.Find("Poltergeist.Wallet.WalletTransactionDraft");
             var forCarbon = draftType.GetMethod("ForCarbon");
             var draft = forCarbon.Invoke(null, new object[] { "burn", new TxMsg(), "main", quote, null });
 
             var needsQuestion = OrchestratorType.GetMethod("NeedsSendAnywayConfirmation");
-            var phantasma = Enum.Parse(FindType("Poltergeist.PlatformKind"), "Phantasma");
+            var phantasma = Enum.Parse(LoadedTypes.Find("Poltergeist.PlatformKind"), "Phantasma");
 
             Assert.IsTrue((bool)needsQuestion.Invoke(null, new[] { draft, phantasma }),
                 "a dapp draft with a verdict has to be asked about, like the wallet's own");
@@ -803,7 +795,7 @@ namespace Phantasma.Tests
         /// <summary>Returns a dapp quote the dry-run accepted.</summary>
         private static object QuoteWithoutAVerdict()
         {
-            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var estimateType = LoadedTypes.Find("Poltergeist.Wallet.WalletFeeEstimate");
             return estimateType.GetMethod("FromDeclaredCeilings").Invoke(null, new object[] { 5_000_000_000UL, 200_000UL });
         }
 
@@ -814,7 +806,7 @@ namespace Phantasma.Tests
         [Test]
         public void PrebuiltTransaction_WithAnOversizedPayloadIsRefusedBeforeThePrompt()
         {
-            var connectorType = FindType("Poltergeist.WalletConnector");
+            var connectorType = LoadedTypes.Find("Poltergeist.WalletConnector");
             var describe = connectorType.GetMethod("DescribeUnusablePrebuiltTransaction",
                 BindingFlags.NonPublic | BindingFlags.Static);
 
@@ -1374,7 +1366,7 @@ namespace Phantasma.Tests
         public void SendWarning_NamesAScriptTheNodeCannotEstimate()
         {
             // 5,000,000,000 kcal-base is 0.5 KCAL at 10 decimals.
-            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var estimateType = LoadedTypes.Find("Poltergeist.Wallet.WalletFeeEstimate");
             var estimate = estimateType.GetMethod("FromDeclaredScriptCeiling").Invoke(null, new object[] { 5_000_000_000UL });
             estimate = estimateType.GetMethod("WithCannotEstimate").Invoke(estimate, null);
 
@@ -1382,9 +1374,9 @@ namespace Phantasma.Tests
             StringAssert.Contains("cannot estimate", warning);
             StringAssert.Contains("0.5 " + DomainSettings.FuelTokenSymbol, warning, "the offer is the most such a transaction can cost");
 
-            var forScript = FindType("Poltergeist.Wallet.WalletTransactionDraft").GetMethod("ForSingleScript");
+            var forScript = LoadedTypes.Find("Poltergeist.Wallet.WalletTransactionDraft").GetMethod("ForSingleScript");
             var draft = forScript.Invoke(null, new object[] { "transfer", new byte[] { 1 }, "main", estimate, ProofOfWork.None, null, null });
-            var phantasma = Enum.Parse(FindType("Poltergeist.PlatformKind"), "Phantasma");
+            var phantasma = Enum.Parse(LoadedTypes.Find("Poltergeist.PlatformKind"), "Phantasma");
             Assert.IsTrue((bool)OrchestratorType.GetMethod("NeedsSendAnywayConfirmation").Invoke(null, new[] { draft, phantasma }),
                 "a script the node could not price is asked about before it is sent");
         }
@@ -1396,7 +1388,7 @@ namespace Phantasma.Tests
         [Test]
         public void NftGroups_AreHalvedUntilTheNodePricesThem()
         {
-            var builderType = FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
+            var builderType = LoadedTypes.Find("Poltergeist.Wallet.WalletNftTransactionBuilder");
             var builder = Activator.CreateInstance(builderType);
             var ids = Enumerable.Range(0, 100).Select(i => $"id{i:D3}").ToList();
             var askedSizes = new System.Collections.Generic.List<int>();
@@ -1422,7 +1414,7 @@ namespace Phantasma.Tests
         [Test]
         public void NftGroups_AfterARefusalTheRestStartAtThePricedSize()
         {
-            var builderType = FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
+            var builderType = LoadedTypes.Find("Poltergeist.Wallet.WalletNftTransactionBuilder");
             var builder = Activator.CreateInstance(builderType);
             var ids = Enumerable.Range(0, 250).Select(i => $"id{i:D3}").ToList();
             var askedSizes = new System.Collections.Generic.List<int>();
@@ -1448,7 +1440,7 @@ namespace Phantasma.Tests
         [Test]
         public void NftGroups_ASingleRefusedItemDoesNotShrinkTheGroupsAfterIt()
         {
-            var builderType = FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
+            var builderType = LoadedTypes.Find("Poltergeist.Wallet.WalletNftTransactionBuilder");
             var builder = Activator.CreateInstance(builderType);
             var ids = Enumerable.Range(0, 10).Select(i => $"id{i:D3}").ToList();
             var askedSizes = new System.Collections.Generic.List<int>();
@@ -1475,7 +1467,7 @@ namespace Phantasma.Tests
         [Test]
         public void NftGroups_KeepASingleItemTheNodeRefuses()
         {
-            var builderType = FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
+            var builderType = LoadedTypes.Find("Poltergeist.Wallet.WalletNftTransactionBuilder");
             var builder = Activator.CreateInstance(builderType);
             Func<System.Collections.Generic.IReadOnlyList<string>, Task<string>> priceGroup = group => Task.FromResult<string>(null);
             Func<string, bool> tooHeavy = priced => priced == null;
@@ -1548,7 +1540,7 @@ namespace Phantasma.Tests
         [Test]
         public void Aggregate_ShowsTheReasonOfAPartTheNodeExpectsToFail()
         {
-            var estimateType = FindType("Poltergeist.Wallet.WalletFeeEstimate");
+            var estimateType = LoadedTypes.Find("Poltergeist.Wallet.WalletFeeEstimate");
             var fromCeiling = estimateType.GetMethod("FromDeclaredScriptCeiling");
             var refused = estimateType.GetMethod("WithCannotEstimate").Invoke(fromCeiling.Invoke(null, new object[] { 5_000_000_000UL }), null);
             var failing = estimateType.GetMethod("WithAbort").Invoke(fromCeiling.Invoke(null, new object[] { 1_000_000_000UL }), new object[] { "not the owner" });

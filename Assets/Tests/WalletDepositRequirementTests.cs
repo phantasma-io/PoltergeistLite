@@ -27,16 +27,8 @@ namespace Phantasma.Tests
         // More fuel than any case below needs, so only the deposit decides.
         private static readonly BigInteger PlentyOfFuel = BigInteger.Pow(10, 12);
 
-        private static Type EstimateType => FindType("Poltergeist.Wallet.WalletFeeEstimate");
-        private static Type RequirementType => FindType("Poltergeist.Wallet.WalletFeeRequirement");
-
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
+        private static Type EstimateType => LoadedTypes.Find("Poltergeist.Wallet.WalletFeeEstimate");
+        private static Type RequirementType => LoadedTypes.Find("Poltergeist.Wallet.WalletFeeRequirement");
 
         /// <summary>
         /// Returns a Carbon transaction with the storage ceiling it declares and the numbers of a

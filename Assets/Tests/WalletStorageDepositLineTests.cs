@@ -1,6 +1,5 @@
 using NUnit.Framework;
 using System;
-using System.Linq;
 
 namespace Phantasma.Tests
 {
@@ -20,16 +19,8 @@ namespace Phantasma.Tests
         private const ulong RowPrice = 200_000;
         private const ulong OldRowPrice = 2;
 
-        private static Type EstimateType => FindType("Poltergeist.Wallet.WalletFeeEstimate");
-        private static Type OrchestratorType => FindType("Poltergeist.Wallet.WalletTransactionOrchestrator");
-
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
+        private static Type EstimateType => LoadedTypes.Find("Poltergeist.Wallet.WalletFeeEstimate");
+        private static Type OrchestratorType => LoadedTypes.Find("Poltergeist.Wallet.WalletTransactionOrchestrator");
 
         /// <summary>Returns an estimate that carries the numbers of a node's dry run.</summary>
         private static object DryRunEstimate(ulong escrowAtoms, ulong refundAtoms)

@@ -21,10 +21,7 @@ namespace Phantasma.Tests
     /// </summary>
     public class AccountSerializationTests
     {
-        private static Type AccountType => AppDomain.CurrentDomain
-            .GetAssemblies()
-            .Select(assembly => assembly.GetType("Poltergeist.Account"))
-            .FirstOrDefault(type => type != null);
+        private static Type AccountType => LoadedTypes.Find("Poltergeist.Account");
 
         // The key the crypto tests of this project already use. Every address below is derived
         // from it, so no address in this file is written by hand and none of them can drift

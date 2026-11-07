@@ -12,19 +12,11 @@ namespace Phantasma.Tests
 {
     public class CarbonDescriptionUtilsTests
     {
-        private static Type DescriptionUtilsType => FindType("Poltergeist.DescriptionUtils");
+        private static Type DescriptionUtilsType => LoadedTypes.Find("Poltergeist.DescriptionUtils");
 
-        private static Type TokensType => FindType("Tokens");
+        private static Type TokensType => LoadedTypes.Find("Tokens");
 
-        private static Type TokenResultType => FindType("PhantasmaPhoenix.RPC.Models.TokenResult");
-
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
+        private static Type TokenResultType => LoadedTypes.Find("PhantasmaPhoenix.RPC.Models.TokenResult");
 
         private static void ResetTokens()
         {

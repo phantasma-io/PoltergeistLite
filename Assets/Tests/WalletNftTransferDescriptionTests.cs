@@ -15,15 +15,7 @@ namespace Phantasma.Tests
     /// </summary>
     public class WalletNftTransferDescriptionTests
     {
-        private static Type BuilderType => FindType("Poltergeist.Wallet.WalletNftTransactionBuilder");
-
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
+        private static Type BuilderType => LoadedTypes.Find("Poltergeist.Wallet.WalletNftTransactionBuilder");
 
         private static string Describe(string symbol, Address destination, IEnumerable<string> nftIds)
         {

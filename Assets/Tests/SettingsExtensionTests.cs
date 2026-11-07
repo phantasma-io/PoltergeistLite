@@ -1,6 +1,5 @@
 using NUnit.Framework;
 using System;
-using System.Linq;
 using System.Reflection;
 
 namespace Phantasma.Tests
@@ -12,15 +11,7 @@ namespace Phantasma.Tests
     /// </summary>
     public class SettingsExtensionTests
     {
-        private static Type SettingsExtensionType => FindType("Poltergeist.SettingsExtension");
-
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
+        private static Type SettingsExtensionType => LoadedTypes.Find("Poltergeist.SettingsExtension");
 
         private static string ToStructuredRpcUrl(string url)
         {

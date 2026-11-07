@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using NUnit.Framework;
 
 namespace Phantasma.Tests
@@ -11,10 +10,7 @@ namespace Phantasma.Tests
     /// </summary>
     public class LinkPairingKeyVaultTests
     {
-        private static Type VaultType => AppDomain.CurrentDomain
-            .GetAssemblies()
-            .Select(assembly => assembly.GetType("Poltergeist.LinkPairingKeyVault"))
-            .FirstOrDefault(type => type != null);
+        private static Type VaultType => LoadedTypes.Find("Poltergeist.LinkPairingKeyVault");
 
         private static string Call(string method, string text)
         {

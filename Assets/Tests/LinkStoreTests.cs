@@ -15,15 +15,7 @@ namespace Phantasma.Tests
     /// </summary>
     public class LinkStoreTests
     {
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
-
-        private static Type StorageType => FindType("Poltergeist.PlayerPrefsLinkStorage");
+        private static Type StorageType => LoadedTypes.Find("Poltergeist.PlayerPrefsLinkStorage");
 
         private static string Key(string name) => (string)StorageType.GetField(name).GetValue(null);
 
@@ -33,10 +25,10 @@ namespace Phantasma.Tests
 
         /// <summary>A new store, which reads the records from PlayerPrefs on its first use.</summary>
         private static ILinkSessionStore NewSessionStore() =>
-            (ILinkSessionStore)Activator.CreateInstance(FindType("Poltergeist.PlayerPrefsLinkSessionStore"));
+            (ILinkSessionStore)Activator.CreateInstance(LoadedTypes.Find("Poltergeist.PlayerPrefsLinkSessionStore"));
 
         private static ILinkPairingStore NewPairingStore() =>
-            (ILinkPairingStore)Activator.CreateInstance(FindType("Poltergeist.PlayerPrefsLinkPairingStore"));
+            (ILinkPairingStore)Activator.CreateInstance(LoadedTypes.Find("Poltergeist.PlayerPrefsLinkPairingStore"));
 
         private readonly Dictionary<string, string> _savedStrings = new Dictionary<string, string>();
         private bool _hadVersion;

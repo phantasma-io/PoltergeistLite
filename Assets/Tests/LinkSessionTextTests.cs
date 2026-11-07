@@ -11,15 +11,7 @@ namespace Phantasma.Tests
     /// </summary>
     public class LinkSessionTextTests
     {
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
-
-        private static Type TextType => FindType("Poltergeist.LinkSessionText");
+        private static Type TextType => LoadedTypes.Find("Poltergeist.LinkSessionText");
 
         private static string Caller(LinkCaller caller)
         {

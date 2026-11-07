@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using PhantasmaPhoenix.Core;
@@ -15,18 +14,10 @@ namespace Phantasma.Tests
     /// </summary>
     public class PrebuiltTransactionTests
     {
-        private static Type FindType(string fullName)
-        {
-            return AppDomain.CurrentDomain
-                .GetAssemblies()
-                .Select(assembly => assembly.GetType(fullName))
-                .FirstOrDefault(type => type != null);
-        }
-
         /// <summary>Signs the way the wallet signs a dApp's transaction, with the given key.</summary>
         private static Transaction SignPrebuilt(Transaction tx, string wif, SignatureKind kind)
         {
-            var type = FindType("Poltergeist.AccountManager");
+            var type = LoadedTypes.Find("Poltergeist.AccountManager");
             Assert.NotNull(type, "Failed to resolve Poltergeist.AccountManager from Assembly-CSharp.");
             var method = type.GetMethod("SignPrebuiltTransaction", BindingFlags.NonPublic | BindingFlags.Static);
             var signed = (byte[])method.Invoke(null, new object[] { tx, wif, kind });
