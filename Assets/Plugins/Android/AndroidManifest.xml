@@ -4,8 +4,9 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.Phantasma.PoltergeistWallet"
     xmlns:tools="http://schemas.android.com/tools">
-    <!-- Phantasma Link v5 cross-device QR pairing: scan the dApp pairing-URI QR. -->
-    <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Phantasma Link v5 cross-device QR pairing: scan the dApp pairing-URI QR. Unity adds the
+         CAMERA permission itself, because the scanner uses WebCamTexture. The camera is not
+         required, so a device without one can still install the wallet. -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application>
         <activity android:name="com.phantasma.poltergeistmodule.MainActivity"
