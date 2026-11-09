@@ -2,6 +2,7 @@ using NUnit.Framework;
 using PhantasmaPhoenix.Protocol.Carbon;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
 using PhantasmaPhoenix.Protocol.Carbon.Blockchain.Modules;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain.Vm;
 using System;
 using System.Linq;
 using System.Reflection;
@@ -289,6 +290,51 @@ namespace Phantasma.Tests
             var (burnDescription, burnError) = await GetCarbonDescriptionAsync(burn);
             Assert.IsNull(burnError);
             StringAssert.Contains("Burn GHOST NFT #777", burnDescription);
+        }
+
+        [Test]
+        public async Task GetCarbonDescriptionAsync_ShowsTheValueInsideADynamicMetadataField()
+        {
+            // A dApp's CreateToken carries the token metadata as a struct of typed values. A Dynamic
+            // value holds a value of its own type, and the SDK reads it back as a Dynamic around that
+            // value. The prompt shows the value inside, as it shows a plain field.
+            var metadata = new VmDynamicStruct
+            {
+                fields = new[]
+                {
+                    new VmNamedDynamicVariable { name = new SmallString("level"), value = new VmDynamicVariable { type = VmType.Dynamic, data = new VmDynamicVariable(7L) } },
+                    new VmNamedDynamicVariable { name = new SmallString("name"), value = new VmDynamicVariable("Dynamic test token") }
+                }
+            };
+            var tokenInfo = CarbonBlob.Serialize(new TokenInfo
+            {
+                maxSupply = new IntX(1000),
+                flags = TokenFlags.None,
+                decimals = 0,
+                owner = Bytes32From(1),
+                symbol = new SmallString("DYNTEST"),
+                metadata = CarbonBlob.Serialize(metadata)
+            });
+
+            var tx = new TxMsg
+            {
+                type = TxTypes.Call,
+                gasFrom = Bytes32From(1),
+                payload = new SmallString("test"),
+                msg = new TxMsgCall
+                {
+                    moduleId = (uint)ModuleId.Token,
+                    methodId = (uint)TokenContract_Methods.CreateToken,
+                    args = tokenInfo
+                }
+            };
+
+            var (description, error) = await GetCarbonDescriptionAsync(tx);
+
+            Assert.IsNull(error);
+            StringAssert.Contains("• level: 7", description);
+            StringAssert.Contains("• name: Dynamic test token", description);
+            StringAssert.DoesNotContain("unsupported", description);
         }
     }
 }

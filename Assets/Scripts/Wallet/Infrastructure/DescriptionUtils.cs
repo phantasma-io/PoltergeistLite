@@ -721,6 +721,10 @@ namespace Poltergeist
                     return v.data == null ? "" : ((Bytes32)v.data).bytes.ToHex();
                 case VmType.Bytes64:
                     return v.data == null ? "" : ((Bytes64)v.data).bytes.ToHex();
+                case VmType.Dynamic when v.data is VmDynamicVariable inner:
+                    // A Dynamic value holds another value of that value's own type. The SDK reads it as
+                    // a Dynamic around that value, as the chain stores it, so the value inside is shown.
+                    return VmDynamicVariableToString(inner);
                 default:
                     return $"(unsupported VmDynamicVariable type {v.type})";
             }

@@ -11,11 +11,11 @@
       "hash": "78ee5418415953b79c358bfe6355fcc3fde7912b"
     },
     "com.phantasmaphoenix.core": {
-      "version": "https://github.com/phantasma-io/phantasma-sdk-unity.git?path=PhantasmaPhoenix.Unity.Core#f34d4318381b2f7ae5c2ce3ca617b72c98718acf",
+      "version": "https://github.com/phantasma-io/phantasma-sdk-unity.git?path=PhantasmaPhoenix.Unity.Core#a6d98e1fa22b43335ff99bc4d67c6474e35d5822",
       "depth": 0,
       "source": "git",
       "dependencies": {},
-      "hash": "f34d4318381b2f7ae5c2ce3ca617b72c98718acf"
+      "hash": "a6d98e1fa22b43335ff99bc4d67c6474e35d5822"
     },
     "com.unity.ext.nunit": {
       "version": "2.1.0",
