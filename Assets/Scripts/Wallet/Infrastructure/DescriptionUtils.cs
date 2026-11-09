@@ -730,6 +730,30 @@ namespace Poltergeist
             }
         }
 
+        /// <summary>
+        /// Appends one field of token metadata as its own line. The contract seal is written out in
+        /// sentences, because a seal cannot be removed once it is set.
+        /// </summary>
+        private static void AppendTokenMetadataField(StringBuilder sb, VmNamedDynamicVariable field, string symbol)
+        {
+            sb.AppendLine();
+
+            // The chain takes the seal only as the Int64 1. Any other value under that key is shown as
+            // it is, and the chain refuses it.
+            if (field.name.data == StandardMeta.Token.sealed_contract.data && field.value.type == VmType.Int64 && field.value.data is long seal && seal == 1)
+            {
+                sb.AppendLine($"This seals {symbol} against contracts. The token can never get a VM contract. The seal cannot be removed.");
+                return;
+            }
+
+            var value = VmDynamicVariableToString(field.value);
+            if (value.Length > 100)
+            {
+                value = $"{value.Substring(0, 100)}... [Cannot display whole value, too long: {value.Length}]";
+            }
+            sb.AppendLine($"\u2022 {field.name.data}: {value}");
+        }
+
         private static string FormatCarbonInstanceId(ulong instanceId)
         {
             return ShortenTokenId(instanceId.ToString());
@@ -858,13 +882,29 @@ namespace Poltergeist
                                     var metadata = CarbonBlob.New<VmDynamicStruct>(tokenInfo.metadata);
                                     foreach (var f in metadata.fields)
                                     {
-                                        var value = VmDynamicVariableToString(f.value);
-                                        if (value.Length > 100)
+                                        AppendTokenMetadataField(sb, f, tokenInfo.symbol.data);
+                                    }
+
+                                    break;
+                                }
+                            case TokenContract_Methods.UpdateTokenMetadata:
+                                {
+                                    var update = CarbonBlob.New<UpdateTokenMetadataArgs>(call.args);
+                                    ResolveTokenByCarbonId(update.tokenId, out var tokenSymbol, out _);
+                                    sb.AppendLine($"\u2605 Change the metadata of token {tokenSymbol}");
+
+                                    foreach (var f in update.metadata.fields)
+                                    {
+                                        // The chain merges an update into the stored metadata. It reads only
+                                        // an empty Array_Dynamic as the removal of a field.
+                                        if (f.value.type == VmType.Array_Dynamic && f.value.data is VmDynamicVariable[] items && items.Length == 0)
                                         {
-                                            value = $"{value.Substring(0, 100)}... [Cannot display whole value, too long: {value.Length}]";
+                                            sb.AppendLine();
+                                            sb.AppendLine($"\u2022 {f.name.data}: removed");
+                                            continue;
                                         }
-                                        sb.AppendLine();
-                                        sb.AppendLine($"\u2022 {f.name.data}: {value}");
+
+                                        AppendTokenMetadataField(sb, f, tokenSymbol);
                                     }
 
                                     break;

@@ -336,5 +336,107 @@ namespace Phantasma.Tests
             StringAssert.Contains("• name: Dynamic test token", description);
             StringAssert.DoesNotContain("unsupported", description);
         }
+
+        // Builds the Token.UpdateTokenMetadata call a dApp sends to change the metadata of the token
+        // with this carbon id.
+        private static TxMsg TokenMetadataUpdate(ulong tokenId, params VmNamedDynamicVariable[] fields)
+        {
+            return new TxMsg
+            {
+                type = TxTypes.Call,
+                gasFrom = Bytes32From(1),
+                payload = new SmallString("test"),
+                msg = new TxMsgCall
+                {
+                    moduleId = (uint)ModuleId.Token,
+                    methodId = (uint)TokenContract_Methods.UpdateTokenMetadata,
+                    args = CarbonBlob.Serialize(new UpdateTokenMetadataArgs
+                    {
+                        tokenId = tokenId,
+                        metadata = new VmDynamicStruct { fields = fields }
+                    })
+                }
+            };
+        }
+
+        [Test]
+        public async Task GetCarbonDescriptionAsync_DescribesTheContractSealOfAToken()
+        {
+            // A dApp seals a token with Token.UpdateTokenMetadata carrying `_sealed_c` = 1. The seal
+            // cannot be removed, so the prompt names the token and says so in plain words, in place
+            // of the bare method name and the chain's own key.
+            var seal = TokenMetadataUpdate(11, new VmNamedDynamicVariable { name = new SmallString("_sealed_c"), value = new VmDynamicVariable(1L) });
+
+            var (description, error) = await GetCarbonDescriptionAsync(seal);
+
+            Assert.IsNull(error);
+            StringAssert.Contains("★ Change the metadata of token GHOST", description);
+            StringAssert.Contains("This seals GHOST against contracts.", description);
+            StringAssert.Contains("The seal cannot be removed.", description);
+            StringAssert.DoesNotContain("_sealed_c", description);
+            StringAssert.DoesNotContain("Token module:", description);
+        }
+
+        [Test]
+        public async Task GetCarbonDescriptionAsync_ListsTheFieldsAMetadataUpdateSetsOrRemoves()
+        {
+            // The chain merges an update into the stored metadata, and an empty Array_Dynamic removes
+            // its field. The prompt lists the new value of each field it sets and names each field it
+            // removes.
+            var update = TokenMetadataUpdate(
+                11,
+                new VmNamedDynamicVariable { name = new SmallString("description"), value = new VmDynamicVariable("A new description") },
+                new VmNamedDynamicVariable { name = new SmallString("website"), value = new VmDynamicVariable { type = VmType.Array_Dynamic, data = Array.Empty<VmDynamicVariable>() } });
+
+            var (description, error) = await GetCarbonDescriptionAsync(update);
+
+            Assert.IsNull(error);
+            StringAssert.Contains("★ Change the metadata of token GHOST", description);
+            StringAssert.Contains("• description: A new description", description);
+            StringAssert.Contains("• website: removed", description);
+            StringAssert.DoesNotContain("unsupported", description);
+        }
+
+        [Test]
+        public async Task GetCarbonDescriptionAsync_SaysThatATokenCreatedSealedStaysSealed()
+        {
+            // A dApp can seal a token in its CreateToken call. The prompt says that the seal is
+            // permanent, as it does for the seal of an existing token.
+            var metadata = new VmDynamicStruct
+            {
+                fields = new[]
+                {
+                    new VmNamedDynamicVariable { name = new SmallString("_sealed_c"), value = new VmDynamicVariable(1L) },
+                    new VmNamedDynamicVariable { name = new SmallString("name"), value = new VmDynamicVariable("Sealed test token") }
+                }
+            };
+            var create = new TxMsg
+            {
+                type = TxTypes.Call,
+                gasFrom = Bytes32From(1),
+                payload = new SmallString("test"),
+                msg = new TxMsgCall
+                {
+                    moduleId = (uint)ModuleId.Token,
+                    methodId = (uint)TokenContract_Methods.CreateToken,
+                    args = CarbonBlob.Serialize(new TokenInfo
+                    {
+                        maxSupply = new IntX(1000),
+                        flags = TokenFlags.None,
+                        decimals = 0,
+                        owner = Bytes32From(1),
+                        symbol = new SmallString("SEALTEST"),
+                        metadata = CarbonBlob.Serialize(metadata)
+                    })
+                }
+            };
+
+            var (description, error) = await GetCarbonDescriptionAsync(create);
+
+            Assert.IsNull(error);
+            StringAssert.Contains("This seals SEALTEST against contracts.", description);
+            StringAssert.Contains("• name: Sealed test token", description);
+            StringAssert.DoesNotContain("_sealed_c", description);
+        }
     }
 }
