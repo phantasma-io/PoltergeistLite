@@ -18,7 +18,8 @@ namespace Poltergeist.Wallet
         // Refuses a draft whose gas offer the KCAL balance does not cover, as the transfer services
         // do. The chain holds the whole offer back before a script runs.
         private readonly WalletFeeRequirement _feeRequirement;
-        // TEMP: shortened cooldown for testing; production cooldown is 86400 (24h).
+        // The chain refuses to unstake a stake younger than 60 seconds. The SOUL token sets that lock
+        // in its metadata, `_sl`, in milliseconds.
         private const uint UnstakeCooldownSeconds = 60;
 
         public WalletStakeService(Func<AccountManager> accountProvider, WalletFeeRequirement feeRequirement)
