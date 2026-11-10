@@ -398,6 +398,60 @@ namespace Phantasma.Tests
         }
 
         [Test]
+        public async Task GetCarbonDescriptionAsync_ShowsTheArraysAndStructsOfTokenMetadata()
+        {
+            // Token metadata can hold arrays and structs: the token deployment frontend writes arrays
+            // of strings, bytes and integers, and the chain's inflation field is an array of structs.
+            // The prompt shows each value the way the NFT screen shows a VM value: [items] for an
+            // array, {name: value} for a struct. The SDK sorts the fields of a struct by name when it
+            // reads them. A non-empty Array_Dynamic sets its field, so it is shown as a value.
+            var update = TokenMetadataUpdate(
+                11,
+                new VmNamedDynamicVariable { name = new SmallString("tags"), value = new VmDynamicVariable { type = VmType.Array_String, data = new[] { "art", "music" } } },
+                new VmNamedDynamicVariable { name = new SmallString("levels"), value = new VmDynamicVariable { type = VmType.Array_Int64, data = new long[] { 1, 2, 3 } } },
+                new VmNamedDynamicVariable
+                {
+                    name = new SmallString("rate"),
+                    value = new VmDynamicVariable
+                    {
+                        type = VmType.Struct,
+                        data = new VmDynamicStruct
+                        {
+                            fields = new[]
+                            {
+                                new VmNamedDynamicVariable { name = new SmallString("mul"), value = new VmDynamicVariable(25L) },
+                                new VmNamedDynamicVariable { name = new SmallString("div"), value = new VmDynamicVariable(10000L) }
+                            }
+                        }
+                    }
+                },
+                new VmNamedDynamicVariable
+                {
+                    name = new SmallString("steps"),
+                    value = new VmDynamicVariable(new VmStructArray
+                    {
+                        structs = new[]
+                        {
+                            new VmDynamicStruct { fields = new[] { new VmNamedDynamicVariable { name = new SmallString("at"), value = new VmDynamicVariable(5L) } } },
+                            new VmDynamicStruct { fields = new[] { new VmNamedDynamicVariable { name = new SmallString("at"), value = new VmDynamicVariable(9L) } } }
+                        }
+                    })
+                },
+                new VmNamedDynamicVariable { name = new SmallString("mixed"), value = new VmDynamicVariable { type = VmType.Array_Dynamic, data = new[] { new VmDynamicVariable(7L), new VmDynamicVariable("seven") } } });
+
+            var (description, error) = await GetCarbonDescriptionAsync(update);
+
+            Assert.IsNull(error);
+            StringAssert.Contains("• tags: [art, music]", description);
+            StringAssert.Contains("• levels: [1, 2, 3]", description);
+            StringAssert.Contains("• rate: {div: 10000, mul: 25}", description);
+            StringAssert.Contains("• steps: [{at: 5}, {at: 9}]", description);
+            StringAssert.Contains("• mixed: [7, seven]", description);
+            StringAssert.DoesNotContain("unsupported", description);
+            StringAssert.DoesNotContain("removed", description);
+        }
+
+        [Test]
         public async Task GetCarbonDescriptionAsync_SaysThatATokenCreatedSealedStaysSealed()
         {
             // A dApp can seal a token in its CreateToken call. The prompt says that the seal is

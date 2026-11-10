@@ -17,6 +17,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 using PhantasmaPhoenix.Unity.Core;
 using Poltergeist.Wallet;
+using VmValue = PhantasmaPhoenix.Protocol.VmValue;
 
 namespace Poltergeist
 {
@@ -699,35 +700,74 @@ namespace Poltergeist
         // TODO move to SDK, also we have 1 copy of this method in RPC
         private static string VmDynamicVariableToString(VmDynamicVariable v)
         {
+            // The NFT screen shows a VM value through the same formatter, so a value reads the same
+            // in the signing window and on that screen.
+            return WalletTextFormatter.DescribeVmValue(ToVmValue(v));
+        }
+
+        /// <summary>
+        /// Returns the value as text for a single value, as items for an array and as fields for a
+        /// struct. A value of a type this method does not know becomes a text that names the type.
+        /// </summary>
+        private static VmValue ToVmValue(VmDynamicVariable v)
+        {
             switch (v.type)
             {
                 case VmType.String:
-                    return v.GetString();
+                    return VmValue.FromText(v.GetString());
                 case VmType.Int8:
-                    return v.GetInt8().ToString();
+                    return VmValue.FromText(v.GetInt8().ToString());
                 case VmType.Int16:
-                    return v.GetUInt16().ToString();
+                    return VmValue.FromText(v.GetUInt16().ToString());
                 case VmType.Int32:
-                    return v.GetUInt32().ToString();
+                    return VmValue.FromText(v.GetUInt32().ToString());
                 case VmType.Int64:
-                    return v.GetUInt64().ToString();
+                    return VmValue.FromText(v.GetUInt64().ToString());
                 case VmType.Int256:
-                    return v.GetUInt256().ToString();
+                    return VmValue.FromText(v.GetUInt256().ToString());
                 case VmType.Bytes:
-                    return v.GetBytes().ToHex();
+                    return VmValue.FromText(v.GetBytes().ToHex());
                 case VmType.Bytes16:
-                    return v.data == null ? "" : ((Bytes16)v.data).bytes.ToHex();
+                    return VmValue.FromText(v.data == null ? "" : ((Bytes16)v.data).bytes.ToHex());
                 case VmType.Bytes32:
-                    return v.data == null ? "" : ((Bytes32)v.data).bytes.ToHex();
+                    return VmValue.FromText(v.data == null ? "" : ((Bytes32)v.data).bytes.ToHex());
                 case VmType.Bytes64:
-                    return v.data == null ? "" : ((Bytes64)v.data).bytes.ToHex();
+                    return VmValue.FromText(v.data == null ? "" : ((Bytes64)v.data).bytes.ToHex());
                 case VmType.Dynamic when v.data is VmDynamicVariable inner:
                     // A Dynamic value holds another value of that value's own type. The SDK reads it as
                     // a Dynamic around that value, as the chain stores it, so the value inside is shown.
-                    return VmDynamicVariableToString(inner);
+                    return ToVmValue(inner);
+                case VmType.Struct when v.data is VmDynamicStruct structure:
+                    return StructToVmValue(structure);
+                case VmType.Array_Struct when v.data is VmStructArray structArray:
+                    return VmValue.FromItems((structArray.structs ?? Array.Empty<VmDynamicStruct>()).Select(StructToVmValue).ToArray());
+                case VmType.Array_Dynamic when v.data is VmDynamicVariable[] items:
+                    // Each item of an Array_Dynamic carries its own type.
+                    return VmValue.FromItems(items.Select(ToVmValue).ToArray());
                 default:
-                    return $"(unsupported VmDynamicVariable type {v.type})";
+                    // Every other array holds plain values of its item type, for example a string[]
+                    // for an Array_String. Each element is read as a value of that type.
+                    if ((v.type & VmType.Array) == VmType.Array && v.data is Array elements)
+                    {
+                        var itemType = v.type & ~VmType.Array;
+                        return VmValue.FromItems(elements.Cast<object>()
+                            .Select(element => ToVmValue(new VmDynamicVariable { type = itemType, data = element }))
+                            .ToArray());
+                    }
+
+                    return VmValue.FromText($"(unsupported VmDynamicVariable type {v.type})");
             }
+        }
+
+        private static VmValue StructToVmValue(VmDynamicStruct structure)
+        {
+            var fields = new Dictionary<string, VmValue>();
+            foreach (var field in structure.fields ?? Array.Empty<VmNamedDynamicVariable>())
+            {
+                fields[field.name.data] = ToVmValue(field.value);
+            }
+
+            return VmValue.FromFields(fields);
         }
 
         /// <summary>
