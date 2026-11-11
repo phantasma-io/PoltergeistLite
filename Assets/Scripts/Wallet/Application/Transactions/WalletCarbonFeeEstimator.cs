@@ -75,10 +75,30 @@ namespace Poltergeist.Wallet
         /// </param>
         public async Task<WalletFeeEstimate> EstimateCarbonAsync(TxMsg tx, FeePlanOptions options = null)
         {
+            var (snapshot, plan, estimate) = await PlanAsync(tx, options);
+            return await _dryRun.RefineWithTier2Async(estimate, ProbeFor(tx, plan, estimate, snapshot), snapshot);
+        }
+
+        /// <summary>
+        /// Returns the gas offer of a native Carbon transaction, in kcal-base, without asking the
+        /// node.
+        /// </summary>
+        /// <remarks>
+        /// It is the ceiling that <see cref="EstimateCarbonAsync"/> puts into the message, because
+        /// the node's dry run never moves the ceilings of a Carbon transaction.
+        /// </remarks>
+        public async Task<ulong> PlanGasOfferAsync(TxMsg tx)
+        {
+            var (_, _, estimate) = await PlanAsync(tx, null);
+            return estimate.MaxGas;
+        }
+
+        // Prices the message with the planner and adds the user's margin.
+        private async Task<(WalletGasConfigSnapshot Snapshot, FeePlan Plan, WalletFeeEstimate Estimate)> PlanAsync(TxMsg tx, FeePlanOptions options)
+        {
             var snapshot = await _dryRun.RequireGasConfigAsync();
             var plan = FeePlanner.Plan(tx, snapshot.Config, WalletFeeDryRun.PlanOptionsFor(tx, options));
-            var estimate = WithOfferMargin(WalletFeeEstimate.FromPlan(plan));
-            return await _dryRun.RefineWithTier2Async(estimate, ProbeFor(tx, plan, estimate, snapshot), snapshot);
+            return (snapshot, plan, WithOfferMargin(WalletFeeEstimate.FromPlan(plan)));
         }
 
         /// <summary>

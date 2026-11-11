@@ -135,22 +135,7 @@ namespace Poltergeist.Wallet
                 return await BuildScriptlessFungibleBurnDraftAsync(symbol, burnAmount, target, accountManager, decimals);
             }
 
-            var (script, fee) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
-                accountManager.Settings.nexusName,
-                DomainSettings.RootChainName,
-                null,
-                target.GetPublicKey(),
-                (gasPrice, gasLimit) =>
-                {
-                    var sb = new ScriptBuilder();
-                    sb.AllowGas(target, Address.Null, gasPrice, gasLimit);
-                    sb.CallInterop("Runtime.BurnTokens", target, symbol, burnAmount);
-                    sb.SpendGas(target);
-                    return sb.EndScript();
-                },
-                parameters: WalletScriptFeeEstimator.ForScriptStorage(BurnFungibleScriptStorageQuanta),
-                // Burning KCAL takes it from the same balance that pays the gas.
-                fuelMoved: string.Equals(symbol, DomainSettings.FuelTokenSymbol, StringComparison.OrdinalIgnoreCase) ? burnAmount : BigInteger.Zero);
+            var (script, fee) = await BuildBurnScriptAsync(accountManager, symbol, target, burnAmount, target.GetPublicKey());
 
             var plan = WalletTransactionDraft.ForSingleScript($"Burn {WalletAmountFormatter.Format(burnAmount, decimals, accountManager.Settings.balanceDisplayPrecision)} {symbol} tokens", script, DomainSettings.RootChainName, fee, ProofOfWork.None);
             return WalletTransactionDraftResult.CreateSuccess(plan, burnAmount);
@@ -160,20 +145,7 @@ namespace Poltergeist.Wallet
         {
             try
             {
-                var tokenCarbonId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform);
-                // No expiry is set here. The send path sets it against the expiry window of the
-                // chain, at signing time, so it cannot run out while the user reads the draft.
-                var tx = new TxMsg
-                {
-                    type = TxTypes.BurnFungible,
-                    gasFrom = new Bytes32(source.GetPublicKey()),
-                    payload = new SmallString(accountManager.WalletIdentifier),
-                    msg = new TxMsgBurnFungible
-                    {
-                        tokenId = tokenCarbonId,
-                        amount = new IntX(burnAmount)
-                    }
-                };
+                var tx = BuildBurnMsg(accountManager, symbol, source, burnAmount);
 
                 // The wallet states nothing about the chain here. The planner reads the token id
                 // out of the message. It counts both rows a burn can write as new, which is the
@@ -191,6 +163,85 @@ namespace Poltergeist.Wallet
             {
                 return WalletTransactionDraftResult.Fail($"Something went wrong while building transaction.\n{e.Message}");
             }
+        }
+
+        /// <summary>
+        /// Returns the largest amount of the token the current account can burn, in atoms.
+        /// </summary>
+        /// <remarks>
+        /// Only KCAL pays the fee of a burn, and it pays it from the balance it burns. The largest
+        /// KCAL burn is therefore the balance minus the gas offer. A Carbon burn takes its offer from
+        /// the planner. A VM script takes the offer the wallet budgets before it asks the node, and
+        /// the ceiling the node gives later is never above it. Neither of them asks the node here.
+        /// </remarks>
+        public async Task<BigInteger> GetMaxFungibleBurnAsync(string symbol)
+        {
+            var accountManager = _accountProvider();
+            var state = accountManager?.CurrentState;
+            if (state == null)
+            {
+                return BigInteger.Zero;
+            }
+
+            var available = state.GetAvailableAmount(symbol);
+            if (!string.Equals(symbol, DomainSettings.FuelTokenSymbol, StringComparison.OrdinalIgnoreCase) || available <= 0)
+            {
+                return available;
+            }
+
+            var target = Address.Parse(state.address);
+            ulong offer;
+            if (!accountManager.Settings.useVmTransactions)
+            {
+                offer = await accountManager.CarbonFeeEstimator.PlanGasOfferAsync(BuildBurnMsg(accountManager, symbol, target, available));
+            }
+            else
+            {
+                var (_, budget) = await BuildBurnScriptAsync(accountManager, symbol, target, available, null);
+                offer = budget.MaxGas;
+            }
+
+            return available > offer ? available - offer : BigInteger.Zero;
+        }
+
+        // Returns the Carbon message that burns the amount of the token.
+        // No expiry is set here. The send path sets it against the expiry window of the chain, at
+        // signing time, so it cannot run out while the user reads the draft.
+        private static TxMsg BuildBurnMsg(AccountManager accountManager, string symbol, Address source, BigInteger amount)
+        {
+            return new TxMsg
+            {
+                type = TxTypes.BurnFungible,
+                gasFrom = new Bytes32(source.GetPublicKey()),
+                payload = new SmallString(accountManager.WalletIdentifier),
+                msg = new TxMsgBurnFungible
+                {
+                    tokenId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform),
+                    amount = new IntX(amount)
+                }
+            };
+        }
+
+        // Builds the script that burns the amount of the token, and prices it. Without a payer key
+        // the price is the wallet's own budget, and the node is not asked.
+        private static Task<(byte[] Script, WalletFeeEstimate Estimate)> BuildBurnScriptAsync(AccountManager accountManager, string symbol, Address target, BigInteger amount, byte[] payerKey)
+        {
+            return accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
+                accountManager.Settings.nexusName,
+                DomainSettings.RootChainName,
+                null,
+                payerKey,
+                (gasPrice, gasLimit) =>
+                {
+                    var sb = new ScriptBuilder();
+                    sb.AllowGas(target, Address.Null, gasPrice, gasLimit);
+                    sb.CallInterop("Runtime.BurnTokens", target, symbol, amount);
+                    sb.SpendGas(target);
+                    return sb.EndScript();
+                },
+                parameters: WalletScriptFeeEstimator.ForScriptStorage(BurnFungibleScriptStorageQuanta),
+                // Burning KCAL takes it from the same balance that pays the gas.
+                fuelMoved: string.Equals(symbol, DomainSettings.FuelTokenSymbol, StringComparison.OrdinalIgnoreCase) ? amount : BigInteger.Zero);
         }
 
         public async Task<ValidationResult<WalletTransactionDraft>> PrepareNftBurnAsync(string symbol, IEnumerable<string> nftIds)

@@ -1046,7 +1046,14 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var amount = await PromptAmountAsync(symbol, availability.Data1, availability.Data2, initialValue: "0");
+            var maxAmount = await transferService.GetMaxTransferAsync(symbol, destination);
+            if (maxAmount < availability.Data1)
+            {
+                await ShowErrorAsync($"Not enough {symbol}.");
+                return;
+            }
+
+            var amount = await PromptAmountAsync(symbol, availability.Data1, maxAmount, initialValue: "0");
             if (amount <= 0)
             {
                 return;
@@ -1220,7 +1227,14 @@ namespace Poltergeist.UiToolkit.Balances
             var minBurn = entry.Decimals == 0
                 ? BigInteger.One
                 : WalletAmountParser.FromDecimal(0.1m, entry.Decimals);
-            var amount = await PromptAmountAsync(entry.Symbol, minBurn, entry.Available, initialValue: "0");
+            var maxBurn = await burnService.GetMaxFungibleBurnAsync(entry.Symbol);
+            if (maxBurn < minBurn)
+            {
+                await ShowErrorAsync($"Not enough {entry.Symbol} to burn.");
+                return;
+            }
+
+            var amount = await PromptAmountAsync(entry.Symbol, minBurn, maxBurn, initialValue: "0");
             if (amount <= 0)
             {
                 return;

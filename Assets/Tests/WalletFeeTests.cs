@@ -692,6 +692,28 @@ namespace Phantasma.Tests
             Assert.AreEqual(BigInteger.Zero, MaxStake(new BigInteger(100_000)), "0.001 SOUL cannot stake anything");
         }
 
+        // "Max" of a KCAL send subtracts the gas offer the planner gives the transfer. That offer has
+        // to be the ceiling the estimate of the same message sets, with the user's margin, and the
+        // node is not asked for it.
+        [Test]
+        public void PlanGasOffer_IsTheCeilingOfTheEstimateAndAsksNoNode()
+        {
+            var calls = 0;
+            Func<string, Task<EstimateTransactionResult>> node = _ =>
+            {
+                calls++;
+                return Task.FromResult(CompletedRun());
+            };
+            var estimator = MakeEstimator(DefaultProvider(), "PGLTEST", node, offerMarginPercent: 10);
+            var tx = MakeTransfer("PGLTEST");
+
+            var offer = ((Task<ulong>)CarbonEstimatorType.GetMethod("PlanGasOfferAsync").Invoke(estimator.Carbon, new object[] { tx })).GetAwaiter().GetResult();
+            Assert.AreEqual(0, calls, "the offer is priced without the node");
+
+            var estimate = EstimateCarbon(estimator, tx);
+            Assert.AreEqual(Prop<ulong>(estimate, "MaxGas"), offer, "the offer is the ceiling the estimate puts into the message");
+        }
+
         // The payload field of a transaction holds 255 bytes. A node running the current rules
         // rejects a longer one, and an older node cuts it, which mines something the user never
         // signed. Pricing a cut payload hid both cases. The wallet refuses instead.
