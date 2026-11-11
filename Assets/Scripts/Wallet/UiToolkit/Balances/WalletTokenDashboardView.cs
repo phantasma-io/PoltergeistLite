@@ -1361,7 +1361,9 @@ namespace Poltergeist.UiToolkit.Balances
             var caption = string.IsNullOrWhiteSpace(captionOverride)
                 ? $"Amount between {WalletAmountFormatter.Format(minAmount, decimals, displayPrecision)} and {WalletAmountFormatter.Format(maxAmount, decimals, displayPrecision)} {symbol}"
                 : captionOverride;
-            var maxText = WalletAmountFormatter.Format(maxAmount, decimals, displayPrecision);
+            // "Max" fills in every decimal of the token. A text cut to the display precision would
+            // send, stake or burn a little less than the maximum.
+            var maxText = WalletAmountFormatter.Format(maxAmount, decimals, (int)decimals);
             var defaultValueText = initialValue ?? maxText;
             var (amountResult, amountInput) = await WalletUiModalHelper.ShowAmountInputDialogAsync(
                 modalHost,
