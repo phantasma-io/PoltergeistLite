@@ -1083,19 +1083,7 @@ namespace Poltergeist.UiToolkit.Balances
             var soulDecimals = Tokens.GetTokenDecimals(symbol, accountManager.CurrentPlatform);
             var minStake = WalletAmountParser.FromDecimal(0.1m, soulDecimals);
             var maxStake = await stakeService.GetMaxStakeAsync();
-            var oneSoul = WalletAmountParser.FromDecimal(1m, soulDecimals);
-            var defaultStakeText = "0";
-            if (maxStake > oneSoul)
-            {
-                var defaultStake = maxStake - oneSoul;
-                if (defaultStake < minStake)
-                {
-                    defaultStake = minStake;
-                }
-                var displayPrecision = accountManager.Settings?.balanceDisplayPrecision ?? 4;
-                defaultStakeText = WalletAmountFormatter.Format(defaultStake, soulDecimals, displayPrecision);
-            }
-            var amount = await PromptAmountAsync(symbol, minStake, maxStake, BuildStakeCaption(entry, soulDecimals), defaultStakeText);
+            var amount = await PromptAmountAsync(symbol, minStake, maxStake, BuildStakeCaption(entry, soulDecimals));
             if (amount <= 0)
             {
                 return;
