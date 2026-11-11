@@ -1082,7 +1082,7 @@ namespace Poltergeist.UiToolkit.Balances
 
             var soulDecimals = Tokens.GetTokenDecimals(symbol, accountManager.CurrentPlatform);
             var minStake = WalletAmountParser.FromDecimal(0.1m, soulDecimals);
-            var maxStake = entry.Available;
+            var maxStake = await stakeService.GetMaxStakeAsync();
             var oneSoul = WalletAmountParser.FromDecimal(1m, soulDecimals);
             var defaultStakeText = "0";
             if (maxStake > oneSoul)
@@ -1531,7 +1531,7 @@ namespace Poltergeist.UiToolkit.Balances
                 caption += $"\nExpected daily KCAL: {WalletAmountFormatter.Format(expectedKcal.Value, fmt)}";
             }
 
-            caption += "\nStaking locks SOUL for 24 hours.";
+            caption += $"\nStaking locks SOUL for {WalletStakeService.UnstakeCooldownSeconds} seconds.";
             return caption;
         }
 
@@ -1576,7 +1576,7 @@ namespace Poltergeist.UiToolkit.Balances
                 message += "\n\nSoul Master rewards are distributed evenly to every wallet with 50K or more SOUL. As you are staking over 100K SOUL, to maximise your rewards, you may wish to stake each 50K SOUL in a separate wallet.";
             }
 
-            message += "\n\nPlease note, after staking you won't be able to unstake SOUL tokens for next 24 hours.";
+            message += $"\n\nPlease note, after staking you won't be able to unstake SOUL tokens for the next {WalletStakeService.UnstakeCooldownSeconds} seconds.";
             return message;
         }
 

@@ -678,6 +678,20 @@ namespace Phantasma.Tests
             Assert.IsFalse(Fits(0));
         }
 
+        // "Max" of a stake is the available SOUL minus the deposit of one row, the row of a new
+        // Soul Master. A balance smaller than that deposit can stake nothing.
+        [Test]
+        public void MaxStake_LeavesTheDepositOfOneRow()
+        {
+            var maxStakeFor = LoadedTypes.Find("Poltergeist.Wallet.WalletStakeService")
+                .GetMethod("MaxStakeFor", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(maxStakeFor, "Failed to find WalletStakeService.MaxStakeFor.");
+            BigInteger MaxStake(BigInteger available) => (BigInteger)maxStakeFor.Invoke(null, new object[] { available, DataEscrowPerRow });
+
+            Assert.AreEqual(new BigInteger(5_999_999_800_000), MaxStake(new BigInteger(6_000_000_000_000)), "of 60000 SOUL, 0.002 SOUL stays available");
+            Assert.AreEqual(BigInteger.Zero, MaxStake(new BigInteger(100_000)), "0.001 SOUL cannot stake anything");
+        }
+
         // The payload field of a transaction holds 255 bytes. A node running the current rules
         // rejects a longer one, and an older node cuts it, which mines something the user never
         // signed. Pricing a cut payload hid both cases. The wallet refuses instead.

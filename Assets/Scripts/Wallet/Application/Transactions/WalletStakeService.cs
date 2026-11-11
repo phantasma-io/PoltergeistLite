@@ -19,8 +19,8 @@ namespace Poltergeist.Wallet
         // do. The chain holds the whole offer back before a script runs.
         private readonly WalletFeeRequirement _feeRequirement;
         // The chain refuses to unstake a stake younger than 60 seconds. The SOUL token sets that lock
-        // in its metadata, `_sl`, in milliseconds.
-        private const uint UnstakeCooldownSeconds = 60;
+        // in its metadata, `_sl`, in milliseconds. The stake dialog names this number too.
+        public const uint UnstakeCooldownSeconds = 60;
 
         public WalletStakeService(Func<AccountManager> accountProvider, WalletFeeRequirement feeRequirement)
         {
@@ -136,6 +136,41 @@ namespace Poltergeist.Wallet
             var decimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
             var message = $"Do you want to claim KCAL?\nThere is {WalletAmountFormatter.Format(claimableAmount, decimals)} KCAL available.\n\nPlease note, after claiming KCAL you won't be able to unstake SOUL for next 24 hours.";
             return ValidationResult<string>.Ok(message, message);
+        }
+
+        /// <summary>
+        /// Returns the largest amount of SOUL the current account can stake, in atoms, see
+        /// <see cref="MaxStakeFor"/>.
+        /// </summary>
+        public async Task<BigInteger> GetMaxStakeAsync()
+        {
+            var accountManager = _accountProvider();
+            var state = accountManager?.CurrentState;
+            if (state == null || accountManager.CurrentPlatform != PlatformKind.Phantasma)
+            {
+                return BigInteger.Zero;
+            }
+
+            var gasConfig = await accountManager.GasConfigProvider.GetAsync();
+            return MaxStakeFor(state.GetAvailableAmount(DomainSettings.StakingTokenSymbol), gasConfig.Config.dataEscrowPerRow);
+        }
+
+        /// <summary>
+        /// Returns the available SOUL minus the deposit of one storage row, or zero when the balance
+        /// is smaller than that deposit.
+        /// </summary>
+        /// <remarks>
+        /// A stake can make the chain create one paid storage row: the row that marks the account as
+        /// a Soul Master. The chain creates it when the stake reaches the Soul Master threshold. The
+        /// staked amount itself is kept in a balance row of SOUL. The chain stores such rows for free.
+        /// The deposit comes from the SOUL that is not staked. "Max" therefore stakes all available
+        /// SOUL except the deposit of that row. A stake that does not reach the threshold leaves that
+        /// SOUL available. The node is not asked here, because the confirmation already prices the
+        /// stake.
+        /// </remarks>
+        internal static BigInteger MaxStakeFor(BigInteger available, ulong depositPerRow)
+        {
+            return available > depositPerRow ? available - depositPerRow : BigInteger.Zero;
         }
 
         public async Task<WalletTransactionDraftResult> BuildStakeDraftAsync(BigInteger requestedAmount)
