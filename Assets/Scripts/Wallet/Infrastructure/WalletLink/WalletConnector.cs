@@ -977,9 +977,11 @@ namespace Poltergeist
                     try
                     {
                         // The user picks how long the connection keeps (spec §7); the dispatcher
-                        // stores the choice with the session.
+                        // stores the choice with the session. The text also says that the SDK ends
+                        // a connection the dApp does not use, whatever the choice.
+                        var idleNotice = LinkSessionText.IdleEndNotice(LinkConnectorHost.Instance.SessionIdleTimeout);
                         var choice = await ChooseAsync(
-                            WithHeader(header, $"Give this dApp access to your account \"{state.name}\"? It will see the address and the balances. Every transaction still needs your confirmation."),
+                            WithHeader(header, $"Give this dApp access to your account \"{state.name}\"? It will see the address and the balances. Every transaction still needs your confirmation. {idleNotice}"),
                             "Keep the connection",
                             LinkSessionText.LifetimeLabels,
                             LinkSessionText.DefaultLifetimeIndex,
@@ -1516,11 +1518,13 @@ namespace Poltergeist
                         // so the text must state the full grant - account visibility + requests.
                         // Transactions still get their own confirmation, and the endpoint only
                         // pushes a session when the pairing meta carries a dApp name. The user picks
-                        // how long the connection keeps (spec §7).
+                        // how long the connection keeps (spec §7), and the text says that the SDK
+                        // ends a connection the dApp does not use, whatever the choice.
                         var state = AccountManager.Instance.MainState;
                         var header = LinkSessionText.Pairing(pairing, state?.name, state?.address);
+                        var idleNotice = LinkSessionText.IdleEndNotice(LinkConnectorHost.Instance.SessionIdleTimeout);
                         var choice = await ChooseAsync(
-                            WithHeader(header, "Pair with this dApp? It will see your account (address and balances) and can send requests to this wallet. Every transaction still needs your confirmation."),
+                            WithHeader(header, $"Pair with this dApp? It will see your account (address and balances) and can send requests to this wallet. Every transaction still needs your confirmation. {idleNotice}"),
                             "Keep the connection",
                             LinkSessionText.LifetimeLabels,
                             LinkSessionText.DefaultLifetimeIndex,

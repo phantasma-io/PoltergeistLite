@@ -22,19 +22,34 @@ namespace Poltergeist
         };
 
         /// <summary>The labels of <see cref="LifetimeChoices"/>, in the same order.</summary>
+        /// <remarks>
+        /// <see cref="LinkSessionLifetime.Always"/> has no end date, but the SDK ends a connection
+        /// that the dApp does not use (spec §7). So its label is "While in use", the words of the
+        /// spec, and the approvals add <see cref="IdleEndNotice"/>.
+        /// </remarks>
         public static readonly string[] LifetimeLabels =
         {
-            "Always",
+            "While in use",
             "Until the wallet locks",
             "1 hour",
             "1 day",
             "30 days",
         };
 
-        // The list starts on "Always": the lifetime every connection had before the user could
-        // choose. A connection ends anyway after 7 days without a request, and the list of
-        // connected dApps revokes it at any time.
+        // The list starts on "While in use": the lifetime every connection had before the user
+        // could choose. The SDK ends such a connection when the dApp stops using it, and the list
+        // of connected dApps revokes it at any time.
         public const int DefaultLifetimeIndex = 0;
+
+        /// <summary>
+        /// Returns the sentence that the Connect and Pair approvals add: a connection that the dApp
+        /// does not use for <paramref name="idleTimeout"/> ends. It holds for every lifetime
+        /// (spec §7).
+        /// </summary>
+        public static string IdleEndNotice(TimeSpan idleTimeout)
+        {
+            return $"A connection that the dApp does not use for {Duration(idleTimeout)} ends.";
+        }
 
         /// <summary>The connection a request came over, in words.</summary>
         public static string Transport(LinkTransportKind transport)
@@ -89,23 +104,32 @@ namespace Poltergeist
         }
 
         /// <summary>
-        /// The lines of a stored connection in the list of connected dApps: the site and who
-        /// reported it, the account, the connection, how long it keeps and the last use.
+        /// Returns the lines of a stored connection in the list of connected dApps: the site and
+        /// who reported it, the account, the connection, how long it keeps, when it ends if the
+        /// dApp does not use it, and the last use.
         /// </summary>
-        public static string Session(LinkSessionRecord record, string accountName)
+        public static string Session(LinkSessionRecord record, string accountName, TimeSpan idleTimeout)
         {
             var transport = record.Transport ?? LinkTransportKind.Loopback;
-            return string.Join("\n", new[]
+            var lines = new List<string>
             {
                 SiteLine(transport, record.Origin, record.DappUrl),
                 AccountLine(accountName, record.Address),
                 "Connection: " + Transport(transport),
                 "Keeps: " + Lifetime(record),
-                "Last used: " + record.LastSeenUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
-            });
+            };
+
+            var idleEnd = IdleEnd(record, idleTimeout);
+            if (idleEnd != null)
+            {
+                lines.Add("Ends if not used: " + idleEnd.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+            }
+
+            lines.Add("Last used: " + record.LastSeenUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+            return string.Join("\n", lines);
         }
 
-        /// <summary>How long a stored connection keeps, in words, for the list of connected dApps.</summary>
+        /// <summary>Returns how long a stored connection keeps, in words, for the list of connected dApps.</summary>
         public static string Lifetime(LinkSessionRecord record)
         {
             if (record.Lifetime == LinkSessionLifetime.Session)
@@ -115,10 +139,38 @@ namespace Poltergeist
 
             if (record.ExpiresUtc == null)
             {
-                return "always";
+                return "while in use";
             }
 
             return "until " + record.ExpiresUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+        }
+
+        // The SDK ends a connection that gets no request for the idle limit, counted from the last
+        // request (spec §7). That end is shown only when it comes before the end of the chosen
+        // lifetime. With the SDK's 7 days, a connection of one hour or one day ends by its
+        // lifetime first.
+        private static DateTime? IdleEnd(LinkSessionRecord record, TimeSpan idleTimeout)
+        {
+            var idleEnd = record.LastSeenUtc + idleTimeout;
+            if (record.ExpiresUtc != null && record.ExpiresUtc.Value <= idleEnd)
+            {
+                return null;
+            }
+
+            return idleEnd;
+        }
+
+        // A duration in words: whole days when it is a whole number of days, hours otherwise.
+        private static string Duration(TimeSpan span)
+        {
+            if (span.Ticks > 0 && span.Ticks % TimeSpan.TicksPerDay == 0)
+            {
+                var days = span.Ticks / TimeSpan.TicksPerDay;
+                return days == 1 ? "1 day" : $"{days} days";
+            }
+
+            var hours = (long)Math.Ceiling(span.TotalHours);
+            return hours == 1 ? "1 hour" : $"{hours} hours";
         }
 
         private static string NameOrNone(string name)

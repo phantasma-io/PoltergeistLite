@@ -241,6 +241,11 @@ namespace Poltergeist
                 .ToArray();
         }
 
+        /// <summary>Returns how long a v5 session keeps without a request before the SDK ends it
+        /// (spec §7). The wallet keeps the SDK's default. The host reads it from the v5 dispatcher,
+        /// which it makes in Start.</summary>
+        public TimeSpan SessionIdleTimeout => _walletLinkV5.SessionIdleTimeout;
+
         /// <summary>Ends one v5 session on the user's word: the dApp hears pha_sessionDeleted and
         /// the pairing of the session ends (spec §7).</summary>
         public void RevokeSession(string sessionId)

@@ -944,7 +944,8 @@ namespace Poltergeist.UiToolkit.Settings
             }
 
             dappsList.Clear();
-            var sessions = LinkConnectorHost.Instance?.ListLiveSessions() ?? Array.Empty<LinkSessionRecord>();
+            var host = LinkConnectorHost.Instance;
+            var sessions = host?.ListLiveSessions() ?? Array.Empty<LinkSessionRecord>();
             dappsActions.style.display = sessions.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
             if (sessions.Length == 0)
             {
@@ -964,15 +965,16 @@ namespace Poltergeist.UiToolkit.Settings
                 return;
             }
 
+            // A session is listed only when the host runs, so the host gives its idle limit here.
             foreach (var session in sessions)
             {
-                dappsList.Add(CreateDappRow(session));
+                dappsList.Add(CreateDappRow(session, host.SessionIdleTimeout));
             }
         }
 
         // One connected dApp, laid out like a row of the wallet manage panel: the details at the
         // left, the action at the right.
-        private VisualElement CreateDappRow(LinkSessionRecord session)
+        private VisualElement CreateDappRow(LinkSessionRecord session, TimeSpan idleTimeout)
         {
             var row = new VisualElement
             {
@@ -1019,7 +1021,7 @@ namespace Poltergeist.UiToolkit.Settings
             WalletUiCommon.ApplyDefaultFont(nameLabel);
             info.Add(nameLabel);
 
-            var details = new Label(LinkSessionText.Session(session, AccountManager.Instance?.AccountNameFor(session.Address)))
+            var details = new Label(LinkSessionText.Session(session, AccountManager.Instance?.AccountNameFor(session.Address), idleTimeout))
             {
                 style =
                 {
