@@ -91,7 +91,10 @@ namespace Poltergeist.UiToolkit
 
         public Task<(PromptResult result, string input)> ShowAsync(string title, string caption, int minLength, int maxLength, bool allowEmpty = false, bool hasInput = true, bool isPassword = true, bool multiline = false, string primaryLabel = null, string secondaryLabel = null, bool showSecondary = true, string initialValue = "", PromptResult successResult = PromptResult.Success, PromptResult cancelResult = PromptResult.Failure, bool enterConfirms = true)
         {
-            CancelActivePrompt(cancelResult);
+            // A new prompt replaces the open one. The open one ends with Failure, the answer of a
+            // dismissed prompt. A button can have a result of its own, for example View on the
+            // window of a transaction result. Only a press of that button may give its result.
+            CancelActivePrompt();
 
             promptTcs = new TaskCompletionSource<(PromptResult result, string input)>(TaskCreationOptions.RunContinuationsAsynchronously);
             this.minLength = Math.Max(0, minLength);
@@ -131,7 +134,11 @@ namespace Poltergeist.UiToolkit
             return promptTcs.Task;
         }
 
-        public void CancelActivePrompt(PromptResult result = PromptResult.Failure)
+        /// <summary>
+        /// Closes the open prompt as dismissed. Its caller gets Failure, whatever its buttons
+        /// answer.
+        /// </summary>
+        public void CancelActivePrompt()
         {
             if (promptTcs == null)
             {
@@ -139,7 +146,7 @@ namespace Poltergeist.UiToolkit
                 return;
             }
 
-            CompletePrompt(result, string.Empty);
+            CompletePrompt(PromptResult.Failure, string.Empty);
         }
 
         private void ConfigureButtons(string primaryLabel, string secondaryLabel, bool showSecondary)
@@ -254,7 +261,9 @@ namespace Poltergeist.UiToolkit
                 }
                 else if (evt.keyCode == KeyCode.Escape)
                 {
-                    OnSecondaryClicked();
+                    // Escape dismisses the prompt. It does not press the second button, because
+                    // that button can start an action, for example open the explorer.
+                    CancelActivePrompt();
                     evt.StopImmediatePropagation();
                 }
             };

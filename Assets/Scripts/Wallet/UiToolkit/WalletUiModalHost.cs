@@ -122,7 +122,7 @@ namespace Poltergeist.UiToolkit
                 return;
             }
 
-            promptController.CancelActivePrompt(PromptResult.Failure);
+            promptController.CancelActivePrompt();
             onBeforeShow?.Invoke();
             panelContainer.Clear();
             panelContainer.Add(panel);
@@ -156,7 +156,7 @@ namespace Poltergeist.UiToolkit
 
         public void HideAll()
         {
-            promptController.CancelActivePrompt(PromptResult.Failure);
+            promptController.CancelActivePrompt();
             HidePanel();
         }
 
