@@ -150,20 +150,37 @@ namespace Poltergeist
             _promptOpen = false;
         }
 
-        private async Task<(Hash hash, TransactionResult txResult, string error)> SendDraftAsync(WalletTransactionDraft draft, bool refreshBalanceAfterConfirmation = true)
+        /// <summary>
+        /// Sends a transaction a dApp asked for through the wallet's send flow. Returns its hash
+        /// and the error, if there is one. A transaction that was not sent has no hash. A
+        /// transaction the node accepted gets the window with its result: success, a failure on
+        /// the chain, or a state not known yet. The window can open the transaction in the
+        /// explorer.
+        /// </summary>
+        /// <remarks>
+        /// Every Link path that sends a transaction ends here, so they all end the same way.
+        /// A transaction without a hash gets no result window. When it could not be sent, the send
+        /// flow has already shown the error. A cancel in one of the flow's dialogs comes back with
+        /// no hash and no error: the user decided against the transaction, and the dApp is told
+        /// "user rejected" (4001, spec §10).
+        /// The window does not wait to be closed, so the dApp gets its answer at once.
+        /// </remarks>
+        private async Task<(Hash hash, string error)> SendDraftAsync(WalletTransactionDraft draft)
         {
             var ui = Ui;
-            if (ui != null)
+            if (ui == null)
             {
-                return await ui.SendTransactionDraftAsync(draft, refreshBalanceAfterConfirmation);
+                return (Hash.Null, "UI bridge is unavailable.");
             }
 
-            return (Hash.Null, null, "UI bridge is unavailable.");
-        }
+            var (hash, txResult, error) = await ui.SendTransactionDraftAsync(draft);
+            if (hash == Hash.Null)
+            {
+                return (Hash.Null, string.IsNullOrEmpty(error) ? "user rejected" : error);
+            }
 
-        private void ShowTxResult(Hash hash, TransactionResult txResult, string error, string successCustomMessage = null, string failureCustomMessage = null)
-        {
-            Ui?.TxResultMessage(hash, txResult, error, successCustomMessage, failureCustomMessage);
+            ui.TxResultMessage(hash, txResult, error);
+            return (hash, error);
         }
 
         private Task<(string[] result, string error)> InvokeScriptOnMainAsync(string chain, byte[] script)
@@ -626,7 +643,7 @@ namespace Poltergeist
                             // transaction can still be sent, and the confirmation says so.
                             var fee = await QuoteDappScriptAsync(accountManager, chain, script, payload);
                             var draft = WalletTransactionDraft.ForSingleScript(description, script, chain, fee, pow, payload);
-                            var (hash, _, sendError) = await SendDraftAsync(draft);
+                            var (hash, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
                             callback(hash, sendError);
                         }
@@ -727,14 +744,9 @@ namespace Poltergeist
                         {
                             var fee = await QuoteDappCarbonAsync(accountManager, txMsg);
                             var draft = WalletTransactionDraft.ForCarbon(WithHeader(header, description), txMsg, DomainSettings.RootChainName, fee);
-                            var (hash, txResult, sendError) = await SendDraftAsync(draft);
+                            var (hash, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
-
-                            // The send flow reports a cancel in one of its dialogs with no hash and no
-                            // error: the user decided against the transaction (4001, spec §10).
-                            var cancelled = hash == Hash.Null && string.IsNullOrEmpty(sendError);
-                            callback(hash, cancelled ? "user rejected" : sendError);
-                            ShowTxResult(hash, txResult, sendError, $"The transaction has successfully completed, but it may take up to 30 seconds until the change is reflected in your wallet balance\n");
+                            callback(hash, sendError);
                         }
                         else
                         {
@@ -1444,30 +1456,17 @@ namespace Poltergeist
                         }
 
                         // A send goes through the wallet's send flow: the fee, the warning of the
-                        // dry run, the password prompt, the progress and the on-chain confirmation,
-                        // like a transaction the wallet built. The draft carries the dApp's
-                        // transaction, so the flow signs it as it is and the dApp's hash holds.
+                        // dry run, the password prompt, the progress, the on-chain confirmation
+                        // and the window with the result, like a transaction the wallet built. The
+                        // draft carries the dApp's transaction, so the flow signs it as it is and
+                        // the dApp's hash holds.
                         if (broadcast)
                         {
-                            var sendUi = Ui;
-                            if (sendUi == null)
-                            {
-                                WindowActivator.Instance.Restore();
-                                callback(null, Hash.Null, "UI bridge is unavailable.");
-                                return;
-                            }
-
                             var fee = await QuoteDappScriptAsync(accountManager, tx.ChainName, tx.Script, tx.Payload);
                             var draft = WalletTransactionDraft.ForPrebuiltTransaction(WithHeader(header, description), tx, fee, kind);
-                            var (routedHash, _, routedError) = await sendUi.SendTransactionDraftAsync(draft);
+                            var (hash, sendError) = await SendDraftAsync(draft);
                             WindowActivator.Instance.Restore();
-                            if (routedHash == Hash.Null && string.IsNullOrEmpty(routedError))
-                            {
-                                // The send flow reports a cancel in one of its dialogs with no hash
-                                // and no error: the user decided against the transaction.
-                                routedError = "user rejected";
-                            }
-                            callback(null, routedHash, routedError);
+                            callback(null, hash, sendError);
                             return;
                         }
 
