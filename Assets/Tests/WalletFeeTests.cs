@@ -678,18 +678,25 @@ namespace Phantasma.Tests
             Assert.IsFalse(Fits(0));
         }
 
-        // "Max" of a stake is the available SOUL minus the deposit of one row, the row of a new
-        // Soul Master. A balance smaller than that deposit can stake nothing.
+        // "Max" of a stake keeps the deposit of one storage row only when staking all available SOUL
+        // makes the account a new Soul Master: its stake is below the threshold and reaches it with
+        // that SOUL. Only then does the chain create the paid row of the membership. Every other
+        // stake takes all available SOUL. The threshold is 50000 SOUL, and SOUL has 8 decimals.
         [Test]
-        public void MaxStake_LeavesTheDepositOfOneRow()
+        public void MaxStake_KeepsTheDepositOnlyForANewSoulMaster()
         {
             var maxStakeFor = LoadedTypes.Find("Poltergeist.Wallet.WalletStakeService")
                 .GetMethod("MaxStakeFor", BindingFlags.NonPublic | BindingFlags.Static);
             Assert.NotNull(maxStakeFor, "Failed to find WalletStakeService.MaxStakeFor.");
-            BigInteger MaxStake(BigInteger available) => (BigInteger)maxStakeFor.Invoke(null, new object[] { available, DataEscrowPerRow });
+            var soulMasterThreshold = new BigInteger(5_000_000_000_000);
+            BigInteger MaxStake(BigInteger available, BigInteger staked) => (BigInteger)maxStakeFor.Invoke(null, new object[] { available, staked, soulMasterThreshold, DataEscrowPerRow });
 
-            Assert.AreEqual(new BigInteger(5_999_999_800_000), MaxStake(new BigInteger(6_000_000_000_000)), "of 60000 SOUL, 0.002 SOUL stays available");
-            Assert.AreEqual(BigInteger.Zero, MaxStake(new BigInteger(100_000)), "0.001 SOUL cannot stake anything");
+            Assert.AreEqual(new BigInteger(9_721_600_000), MaxStake(new BigInteger(9_721_600_000), BigInteger.Zero), "97.216 SOUL stay below the threshold, so all of it is staked");
+            Assert.AreEqual(new BigInteger(4_999_999_999_999), MaxStake(new BigInteger(4_999_999_999_999), BigInteger.Zero), "one atom below the threshold creates no row");
+            Assert.AreEqual(new BigInteger(4_999_999_800_000), MaxStake(new BigInteger(5_000_000_000_000), BigInteger.Zero), "exactly 50000 SOUL reach the threshold, so 0.002 SOUL stays available");
+            Assert.AreEqual(new BigInteger(1_999_800_000), MaxStake(new BigInteger(2_000_000_000), new BigInteger(4_999_000_000_000)), "20 SOUL raise a stake of 49990 SOUL above the threshold, so 0.002 SOUL stays available");
+            Assert.AreEqual(new BigInteger(1_000_000_000), MaxStake(new BigInteger(1_000_000_000), new BigInteger(5_000_000_000_000)), "a stake of 50000 SOUL already met the threshold, so all 10 SOUL are staked");
+            Assert.AreEqual(BigInteger.Zero, MaxStake(new BigInteger(100_000), new BigInteger(4_999_999_900_000)), "0.001 SOUL that would reach the threshold cannot pay the deposit");
         }
 
         // "Max" of a KCAL send subtracts the gas offer the planner gives the transfer. That offer has

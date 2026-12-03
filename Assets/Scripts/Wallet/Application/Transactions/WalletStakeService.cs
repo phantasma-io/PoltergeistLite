@@ -151,25 +151,43 @@ namespace Poltergeist.Wallet
                 return BigInteger.Zero;
             }
 
+            var soul = state.balances?.FirstOrDefault(x => string.Equals(x.Symbol, DomainSettings.StakingTokenSymbol, StringComparison.OrdinalIgnoreCase));
+            if (soul == null)
+            {
+                return BigInteger.Zero;
+            }
+
+            var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
+            var soulMasterThreshold = WalletAmountParser.FromDecimal(AccountManager.SoulMasterStakeAmount, soulDecimals);
             var gasConfig = await accountManager.GasConfigProvider.GetAsync();
-            return MaxStakeFor(state.GetAvailableAmount(DomainSettings.StakingTokenSymbol), gasConfig.Config.dataEscrowPerRow);
+            return MaxStakeFor(soul.Available, soul.Staked, soulMasterThreshold, gasConfig.Config.dataEscrowPerRow);
         }
 
         /// <summary>
-        /// Returns the available SOUL minus the deposit of one storage row, or zero when the balance
-        /// is smaller than that deposit.
+        /// Returns the largest stake that leaves enough SOUL for the storage deposit of that stake.
         /// </summary>
         /// <remarks>
         /// A stake can make the chain create one paid storage row: the row that marks the account as
-        /// a Soul Master. The chain creates it when the stake reaches the Soul Master threshold. The
-        /// staked amount itself is kept in a balance row of SOUL. The chain stores such rows for free.
-        /// The deposit comes from the SOUL that is not staked. "Max" therefore stakes all available
-        /// SOUL except the deposit of that row. A stake that does not reach the threshold leaves that
-        /// SOUL available. The node is not asked here, because the confirmation already prices the
-        /// stake.
+        /// a Soul Master. The chain creates it only when a stake raises the staked amount from below
+        /// the Soul Master threshold to the threshold or above. The staked amount itself is kept in a
+        /// balance row of SOUL. The chain stores such rows for free.
+        /// The deposit comes from the SOUL that is not staked. "Max" therefore keeps the deposit of
+        /// one row in one case only: the staked amount is below the threshold, and the staked amount
+        /// plus all available SOUL reaches it. If the stake without that deposit stays below the
+        /// threshold, the chain creates no row, and the deposit stays available. In every other case
+        /// "Max" is all available SOUL.
+        /// The row may still exist from an earlier stake. Then the chain takes no deposit, and the
+        /// kept SOUL stays available. The node is not asked here, because the confirmation already
+        /// prices the stake.
         /// </remarks>
-        internal static BigInteger MaxStakeFor(BigInteger available, ulong depositPerRow)
+        internal static BigInteger MaxStakeFor(BigInteger available, BigInteger staked, BigInteger soulMasterThreshold, ulong depositPerRow)
         {
+            var becomesSoulMaster = staked < soulMasterThreshold && staked + available >= soulMasterThreshold;
+            if (!becomesSoulMaster)
+            {
+                return available;
+            }
+
             return available > depositPerRow ? available - depositPerRow : BigInteger.Zero;
         }
 
