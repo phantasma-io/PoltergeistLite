@@ -1053,7 +1053,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var amount = await PromptAmountAsync(symbol, availability.Data1, maxAmount, initialValue: "0");
+            var amount = await PromptAmountAsync(symbol, availability.Data1, maxAmount, initialValue: string.Empty);
             if (amount <= 0)
             {
                 return;
@@ -1143,7 +1143,7 @@ namespace Poltergeist.UiToolkit.Balances
 
             var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
             var minUnstake = WalletAmountParser.FromDecimal(0.1m, soulDecimals);
-            var amount = await PromptAmountAsync(DomainSettings.StakingTokenSymbol, minUnstake, entry.Staked, initialValue: "0");
+            var amount = await PromptAmountAsync(DomainSettings.StakingTokenSymbol, minUnstake, entry.Staked, initialValue: string.Empty);
             if (amount <= 0)
             {
                 return;
@@ -1234,7 +1234,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var amount = await PromptAmountAsync(entry.Symbol, minBurn, maxBurn, initialValue: "0");
+            var amount = await PromptAmountAsync(entry.Symbol, minBurn, maxBurn, initialValue: string.Empty);
             if (amount <= 0)
             {
                 return;
@@ -1378,6 +1378,9 @@ namespace Poltergeist.UiToolkit.Balances
             // "Max" fills in every decimal of the token. A text cut to the display precision would
             // send, stake or burn a little less than the maximum.
             var maxText = WalletAmountFormatter.Format(maxAmount, decimals, (int)decimals);
+            // Without an initial value the dialog opens with the maximum, which Stake wants. Send,
+            // Unstake and Burn open it empty. A 0 in the field could not be typed over on Android,
+            // because the keyboard there does not select the text, and "1" became "01".
             var defaultValueText = initialValue ?? maxText;
             var (amountResult, amountInput) = await WalletUiModalHelper.ShowAmountInputDialogAsync(
                 modalHost,

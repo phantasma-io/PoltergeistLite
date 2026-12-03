@@ -1021,18 +1021,25 @@ namespace Poltergeist.UiToolkit
             maxButton.clicked += ApplyMax;
             WalletUiCommon.SetButtonEnabledVisual(maxButton, !string.IsNullOrWhiteSpace(maxValueText), WalletUiTheme.TextPrimary, WalletUiTheme.TextMuted);
 
-            amountField.RegisterValueChangedCallback(evt =>
+            // Shows whether the typed amount can be confirmed. An empty field gets no error text,
+            // because the user has typed nothing to judge yet. The confirm button stays off until
+            // the amount is valid, and Enter on an empty field still shows the reason.
+            void ShowValidation(string value)
             {
-                var trimmed = evt.newValue?.Trim() ?? string.Empty;
-                var (valid, error) = validateInput?.Invoke(trimmed) ?? (true, string.Empty);
+                var trimmed = value?.Trim() ?? string.Empty;
                 UpdateConfirmState(trimmed);
-                UpdateStatus(valid ? string.Empty : (string.IsNullOrWhiteSpace(error) ? "Enter a valid number." : error));
-            });
+                if (trimmed.Length == 0)
+                {
+                    UpdateStatus(string.Empty);
+                    return;
+                }
 
-            var initialInput = amountField.value?.Trim() ?? string.Empty;
-            UpdateConfirmState(initialInput);
-            var (initialValid, initialError) = validateInput?.Invoke(initialInput) ?? (true, string.Empty);
-            UpdateStatus(initialValid ? string.Empty : (string.IsNullOrWhiteSpace(initialError) ? "Enter a valid number." : initialError));
+                var (valid, error) = validateInput?.Invoke(trimmed) ?? (true, string.Empty);
+                UpdateStatus(valid ? string.Empty : (string.IsNullOrWhiteSpace(error) ? "Enter a valid number." : error));
+            }
+
+            amountField.RegisterValueChangedCallback(evt => ShowValidation(evt.newValue));
+            ShowValidation(amountField.value);
 
             // Keep the modal in focus from the start so keyboard shortcuts are processed even before clicking the dialog.
             panel.schedule.Execute(() =>
