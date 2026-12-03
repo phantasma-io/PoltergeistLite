@@ -179,6 +179,22 @@ namespace Poltergeist
             server?.Tick();
         }
 
+        // Connects to the relay at once when the wallet comes back to the front. A connection that
+        // dropped in the background waits for its reconnect timer. That pause grows to 30 s, so a
+        // request the relay holds would wait as long after the user opens the wallet. A dApp's wake
+        // link calls the same method. Unity also calls this with false right after Awake, before
+        // Start has made the relay client.
+        private void OnApplicationPause(bool paused)
+        {
+            if (paused || RelayClient == null)
+            {
+                return;
+            }
+
+            Log.Write("Resume: ensuring relay connection");
+            RelayClient.EnsureConnected();
+        }
+
         private void OnDestroy()
         {
             Application.deepLinkActivated -= OnDeepLink;
