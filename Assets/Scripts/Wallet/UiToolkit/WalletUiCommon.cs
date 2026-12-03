@@ -745,6 +745,7 @@ namespace Poltergeist.UiToolkit
                 }
             };
             ApplyDefaultFont(bar);
+            var footerButtons = new Button[entries.Length];
             void ApplyFooterLayout(VisualElement target)
             {
                 const float CompactFooterThreshold = 980f;
@@ -755,9 +756,17 @@ namespace Poltergeist.UiToolkit
                 target.style.marginTop = 14f * scale;
                 target.style.marginBottom = 6f * scale;
                 target.style.minHeight = Mathf.RoundToInt(72f * scale);
+
+                // A narrow footer gives its buttons a smaller font and less side padding, so a
+                // label such as "Balances" fits its button on a tablet.
+                foreach (var footerButton in footerButtons)
+                {
+                    footerButton.style.fontSize = compact ? 18 : 22;
+                    footerButton.style.paddingLeft = compact ? 8 : 20;
+                    footerButton.style.paddingRight = compact ? 8 : 20;
+                }
             }
 
-            buttons = new Button[entries.Length];
             for (var i = 0; i < entries.Length; i++)
             {
                 var (text, onClick) = entries[i];
@@ -769,10 +778,14 @@ namespace Poltergeist.UiToolkit
                 btn.style.marginLeft = 0;
                 btn.style.marginRight = 8;
                 btn.style.marginBottom = 8;
-                buttons[i] = btn;
+                // A label stays on one line. A word broken inside, with its last letter on the
+                // next line, reads badly.
+                btn.style.whiteSpace = WhiteSpace.NoWrap;
+                footerButtons[i] = btn;
             }
 
-            var buttonRow = CreateButtonRow(0f, buttons);
+            buttons = footerButtons;
+            var buttonRow = CreateButtonRow(0f, footerButtons);
             buttonRow.style.marginTop = 0;
             buttonRow.style.marginBottom = 0;
             buttonRow.style.paddingLeft = 0;
