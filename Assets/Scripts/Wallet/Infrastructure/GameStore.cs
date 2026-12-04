@@ -28,14 +28,21 @@ public static class GameStore
                 return;
             }
 
-            foreach (var nft in source.Value.nfts)
+            var incoming = source.Value;
+            if (incoming.nfts != null && incoming.nfts.Length > 0)
             {
-                nfts = nfts.Append(nft).ToArray();
+                nfts = (nfts ?? Array.Empty<GameNft>()).Concat(incoming.nfts).ToArray();
             }
 
-            foreach (var m in source.Value.meta)
+            if (incoming.meta != null)
             {
-                meta.Add(m.Key, m.Value);
+                meta ??= new Dictionary<string, GameNftMeta>();
+                foreach (var m in incoming.meta)
+                {
+                    // The indexer adds an entry or replaces it. Data the API sends again has to
+                    // replace what the cache holds, not throw because the key is already there.
+                    meta[m.Key] = m.Value;
+                }
             }
         }
     }
@@ -107,7 +114,9 @@ public static class GameStore
 
     private static void LoadStoreNftFromApiResponse(GameNftApiResponse? apiResponse, Action<GameNft> callback)
     {
-        if (apiResponse == null)
+        // A cached answer can hold arrays that are null, which happens with older cache files that
+        // were written only in part.
+        if (apiResponse == null || apiResponse.Value.nfts == null)
         {
             return;
         }
@@ -118,14 +127,12 @@ public static class GameStore
 
             if (!StoreNft.Contains(item.ID))
             {
-                item.meta = apiResponse.Value.meta.Where(m => m.Key == item.parsed_rom.metadata).Select(m => m.Value).FirstOrDefault();
+                item.meta = apiResponse.Value.meta?.Where(m => m.Key == item.parsed_rom.metadata).Select(m => m.Value).FirstOrDefault();
                 StoreNft.Add(item.ID, item);
             }
 
             callback(item);
         }
-
-        LogStoreNft();
     }
 
     public static async Task LoadStoreNftAsync(string[] ids, Action<GameNft> onItemLoadedCallback, CancellationToken cancellationToken = default)
@@ -134,13 +141,17 @@ public static class GameStore
 
         var cacheContents = Cache.GetAsString("game-store-nft", Cache.FileType.JSON, 60 * 24);
         GameNftApiResponse? storeNft = null;
-        try
+        // A fresh installation has no cache file. That is normal and is not damage worth logging.
+        if (!string.IsNullOrEmpty(cacheContents))
         {
-            storeNft = JsonConvert.DeserializeObject<GameNftApiResponse?>(cacheContents);
-        }
-        catch
-        {
-            Log.Write("Cache is corrupted, probably old version");
+            try
+            {
+                storeNft = JsonConvert.DeserializeObject<GameNftApiResponse?>(cacheContents);
+            }
+            catch
+            {
+                Log.Write("Cache is corrupted, probably old version");
+            }
         }
 
         if (storeNft != null)
@@ -175,9 +186,12 @@ public static class GameStore
 
         try
         {
+            // A timeout is set here on purpose. The value 0 means the SDK waits without end, and a
+            // connection to the store that hangs would hold up the NFT page that waits for this
+            // call.
             var response = await WebClientAsync.GetAsync<GameNftApiResponse>(
                 url + idList,
-                0,
+                NetworkRetryPolicy.BlockingRequestTimeoutSeconds,
                 NetworkRetryPolicy.Retries,
                 NetworkRetryPolicy.RetryDelay,
                 cancellationToken);
@@ -186,8 +200,12 @@ public static class GameStore
 
             if (storeNft != null)
             {
-                // Cache already exists, need to add new nfts to existing cache.
-                storeNft.Value.Merge(response);
+                // GameNftApiResponse is a struct. Calling Merge through .Value changes a copy, and
+                // the array it built was thrown away, so the cache never grew after its first
+                // write. The merge happens into a local copy, and that copy is stored back.
+                var merged = storeNft.Value;
+                merged.Merge(response);
+                storeNft = merged;
             }
             else
             {

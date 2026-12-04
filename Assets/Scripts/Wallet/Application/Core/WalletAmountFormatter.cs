@@ -131,21 +131,26 @@ namespace Poltergeist.Wallet
             return $"{sign}{intPartFormatted}.{fracPartDigits}";
         }
 
+        // The invariant culture is used on purpose. The BigInteger path above already writes
+        // invariant separators, TryToApproxDecimal reads this output as invariant, and the totals in
+        // money are built from these strings.
+        // With the culture of the machine, a decimal comma did not match the token amounts on
+        // screen, and it also broke that parsing.
         public static string Format(decimal amount, MoneyFormatType formatType = MoneyFormatType.Standard)
         {
             switch (formatType)
             {
                 case MoneyFormatType.Short:
                     amount -= amount % 0.01m; // Getting rid of deceiving rounding.
-                    return amount.ToString("#,0.##");
+                    return amount.ToString("#,0.##", CultureInfo.InvariantCulture);
                 case MoneyFormatType.Standard:
                     amount -= amount % 0.0001m;
-                    return amount.ToString("#,0.####");
+                    return amount.ToString("#,0.####", CultureInfo.InvariantCulture);
                 case MoneyFormatType.Long:
                     amount -= amount % 0.000000000001m;
-                    return amount.ToString("#,0.############");
+                    return amount.ToString("#,0.############", CultureInfo.InvariantCulture);
                 default:
-                    return amount.ToString();
+                    return amount.ToString(CultureInfo.InvariantCulture);
             }
         }
 

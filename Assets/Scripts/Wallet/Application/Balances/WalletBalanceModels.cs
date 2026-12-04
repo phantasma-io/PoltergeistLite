@@ -31,7 +31,7 @@ namespace Poltergeist.Wallet
     /// </summary>
     public sealed class WalletBalanceEntry
     {
-        public WalletBalanceEntry(string symbol, BigInteger available, BigInteger staked, BigInteger claimable, string chain, uint decimals, bool burnable, bool fungible, IReadOnlyList<string> ids, string fiatWorth, string stakedFiatWorth, int displayPrecision)
+        public WalletBalanceEntry(string symbol, BigInteger available, BigInteger staked, BigInteger claimable, string chain, uint decimals, bool burnable, bool fungible, string fiatWorth, string stakedFiatWorth, int displayPrecision)
         {
             Symbol = symbol ?? string.Empty;
             Decimals = decimals;
@@ -46,7 +46,6 @@ namespace Poltergeist.Wallet
             Chain = chain ?? string.Empty;
             Burnable = burnable;
             Fungible = fungible;
-            Ids = ids ?? Array.Empty<string>();
             FiatWorth = fiatWorth;
             StakedFiatWorth = stakedFiatWorth;
             Total = Available + Staked + Claimable;
@@ -64,7 +63,6 @@ namespace Poltergeist.Wallet
         public uint Decimals { get; }
         public bool Burnable { get; }
         public bool Fungible { get; }
-        public IReadOnlyList<string> Ids { get; }
         public string FiatWorth { get; }
         public string StakedFiatWorth { get; }
     }

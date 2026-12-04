@@ -8,7 +8,7 @@ using Poltergeist.Wallet;
 namespace Poltergeist.Wallet
 {
     /// <summary>
-    /// Builds filtered/paged NFT view snapshots reused by both legacy and new UI layers.
+    /// Builds filtered/paged NFT view snapshots for wallet UI layers.
     /// </summary>
     public sealed class WalletNftViewBuilder
     {
@@ -43,6 +43,23 @@ namespace Poltergeist.Wallet
                 return new WalletNftViewSnapshot(isRefreshing, true, error, 0, 0, 0, Array.Empty<TokenDataResult>(), Array.Empty<string>());
             }
 
+            // A collection that is only partly loaded cannot be sorted or filtered by attribute in
+            // the wallet without loading all of it, and avoiding that is the whole point of reading
+            // it page by page.
+            // It is therefore shown in the order the chain stores it, with pages counted against the
+            // real number owned, and the screen asks for more pages as the user moves through it.
+            // The screen hides the sort and filter controls while this is the case.
+            if (!source.AreFullyLoaded(symbol))
+            {
+                var totalOwned = Math.Max(source.GetTotalCount(symbol), nfts.Count);
+                var ownedPageCount = totalOwned == 0 ? 0 : totalOwned / pageSize + (totalOwned % pageSize > 0 ? 1 : 0);
+                var ownedPage = ownedPageCount == 0 ? 0 : Math.Max(0, Math.Min(ownedPageCount - 1, pageNumber));
+                var pageStart = pageSize * ownedPage;
+                var pageItems = nfts.Skip(pageStart).Take(pageSize).ToList();
+                var loadedPageIds = pageItems.Select(x => x.Id).ToList();
+                return new WalletNftViewSnapshot(isRefreshing, false, string.Empty, totalOwned, ownedPage, ownedPageCount, pageItems, loadedPageIds);
+            }
+
             source.SortTtrsNfts(symbol);
             nfts = source.GetNfts(symbol) ?? nfts;
 
@@ -55,7 +72,7 @@ namespace Poltergeist.Wallet
                     continue;
                 }
 
-                if (!string.IsNullOrEmpty(filterName) && !meta.Name.ToUpper().Contains(filterName.ToUpper()))
+                if (!string.IsNullOrEmpty(filterName) && meta.Name.IndexOf(filterName, StringComparison.OrdinalIgnoreCase) < 0)
                 {
                     continue;
                 }

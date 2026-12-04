@@ -51,18 +51,6 @@ namespace Poltergeist.Wallet
                 return false;
             }
 
-            if (settings.feePrice < 1)
-            {
-                onError?.Invoke("Invalid value for fee price.\n" + settings.feePrice);
-                return false;
-            }
-
-            if (settings.feeLimit < 900)
-            {
-                onError?.Invoke("Invalid value for fee limit.\n" + settings.feeLimit);
-                return false;
-            }
-
             if (settings.initialWindowWidth < -1)
             {
                 onError?.Invoke("Invalid value for initial width.\n" + settings.initialWindowWidth);

@@ -107,13 +107,17 @@ public static class TtrsStore
 
         var cacheContents = Cache.GetAsString("ttrs-store-nft", Cache.FileType.JSON, 60 * 24);
         Dictionary<string, Nft> storeNft = null;
-        try
+        // A fresh installation has no cache file. That is normal and is not damage worth logging.
+        if (!string.IsNullOrEmpty(cacheContents))
         {
-            storeNft = JsonConvert.DeserializeObject<Dictionary<string, Nft>>(cacheContents);
-        }
-        catch
-        {
-            Log.Write("Cache is corrupted, probably old version");
+            try
+            {
+                storeNft = JsonConvert.DeserializeObject<Dictionary<string, Nft>>(cacheContents);
+            }
+            catch
+            {
+                Log.Write("Cache is corrupted, probably old version");
+            }
         }
 
         if (storeNft != null)
@@ -148,22 +152,30 @@ public static class TtrsStore
 
         try
         {
+            // The POST helper of the SDK takes no timeout, so the limit comes from cancelling the
+            // coroutine around it. A connection to the store that hangs must not hold up the NFT
+            // page that waits for this call.
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(NetworkRetryPolicy.BlockingRequestTimeoutSeconds));
+
             var response = await WebClientAsync.PostAsync<Dictionary<string, Nft>>(
                 url,
                 "{\"ids\":[" + idList + "]}",
                 NetworkRetryPolicy.Retries,
                 NetworkRetryPolicy.RetryDelay,
-                cancellationToken);
+                timeoutCts.Token);
             if (response != null)
             {
                 LoadStoreNftFromApiResponse(response, onItemLoadedCallback);
 
                 if (storeNft != null)
                 {
-                    // Cache already exists, need to add new nfts to existing cache.
+                    // The cache already exists, so the new NFTs are added to it. The indexer adds
+                    // an entry or replaces it. An id the API sends again has to replace what the
+                    // cache holds, not throw.
                     foreach (var item in response)
                     {
-                        storeNft.Add(item.Key, item.Value);
+                        storeNft[item.Key] = item.Value;
                     }
                 }
                 else
@@ -176,6 +188,15 @@ public static class TtrsStore
                     Cache.Add("ttrs-store-nft", Cache.FileType.JSON, JsonConvert.SerializeObject(storeNft, Formatting.Indented));
                 }
             }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // The timeout set here ran out, and the caller has not cancelled anything. This is
+            // treated like any other failure of the store, so the NFTs are shown without the extra
+            // data from TTRS.
+            // A cancellation by the caller is passed on instead, because then the whole page walk
+            // is being given up.
+            Log.Write("LoadStoreNft() timed out.");
         }
         catch (PhantasmaRequestException ex)
         {

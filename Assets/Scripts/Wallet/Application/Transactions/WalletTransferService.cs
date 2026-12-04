@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Threading.Tasks;
 using PhantasmaPhoenix.Core;
 using PhantasmaPhoenix.Cryptography;
 using PhantasmaPhoenix.Protocol;
@@ -23,6 +24,20 @@ namespace Poltergeist.Wallet
         {
             _accountProvider = accountProvider ?? throw new ArgumentNullException(nameof(accountProvider));
             _feeRequirement = feeRequirement ?? throw new ArgumentNullException(nameof(feeRequirement));
+        }
+
+        /// <summary>
+        /// Returns true if a native transfer can carry <paramref name="amount"/>.
+        /// </summary>
+        /// <remarks>
+        /// A native transfer holds the amount in a 64-bit field, and the chain reads that field as
+        /// a signed number. It refuses 2^63 atoms or more, after the gas of the transfer is charged.
+        /// For a token with 18 decimals that is 9.2234 tokens. A larger amount goes as a VM script,
+        /// which the chain accepts for any amount.
+        /// </remarks>
+        internal static bool FitsNativeTransfer(BigInteger amount)
+        {
+            return amount > 0 && amount <= long.MaxValue;
         }
 
         public ValidationResult<BigInteger, BigInteger> GetFungibleAvailability(string symbol)
@@ -55,7 +70,7 @@ namespace Poltergeist.Wallet
             return ValidationResult<BigInteger, BigInteger>.Ok(minAmount, available);
         }
 
-        public WalletTransactionDraftResult BuildFungibleTransferDraft(string symbol, BigInteger requestedAmount, string destinationText)
+        public async Task<WalletTransactionDraftResult> BuildFungibleTransferDraftAsync(string symbol, BigInteger requestedAmount, string destinationText)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -68,47 +83,37 @@ namespace Poltergeist.Wallet
                 return WalletTransactionDraftResult.Fail(validationError);
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
-            if (!EnsureKcal(accountManager, minFee, out var feeError))
+            // The check for fuel happens after the estimate, once the real gas offer is known. See
+            // WalletFeeRequirement.DescribeMissingFuel.
+            var chain = DomainSettings.RootChainName;
+
+            var native = !accountManager.Settings.useVmTransactions;
+            if (native && !FitsNativeTransfer(bigIntAmount))
             {
-                return WalletTransactionDraftResult.Fail(feeError);
+                // A native transfer cannot carry this amount, see FitsNativeTransfer. It goes as the
+                // VM script below, which the chain accepts for any amount.
+                Log.Write($"Transfer of {symbol} goes as a VM script: amount {bigIntAmount} is above what a native transfer carries.");
+                native = false;
             }
 
-            var chain = DomainSettings.RootChainName;
-            var gasPrice = accountManager.Settings.feePrice;
-            var gasLimit = accountManager.Settings.feeLimit;
-
-            if (!accountManager.Settings.useVmTransactions)
+            if (native)
             {
-                if (bigIntAmount < 0 || bigIntAmount > ulong.MaxValue)
-                {
-                    Log.WriteWarning($"Scriptless transfer blocked for {symbol}: amount {bigIntAmount} exceeds UInt64 range.");
-                    return WalletTransactionDraftResult.Fail("Scriptless transactions can't transfer this amount. Enable VM transactions in Developer settings and try again.");
-                }
-
                 try
                 {
-                    var tokenCarbonId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform);
+                    var tx = BuildTransferMsg(accountManager, symbol, source, destination, bigIntAmount);
+                    var estimate = await accountManager.CarbonFeeEstimator.EstimateCarbonAsync(tx);
+                    tx.maxGas = estimate.MaxGas;
+                    tx.maxData = estimate.MaxData;
 
-                    var tx = new TxMsg
+                    var fuelError = _feeRequirement.DescribeMissingFuel(estimate,
+                        symbol == DomainSettings.FuelTokenSymbol ? bigIntAmount : BigInteger.Zero);
+                    if (fuelError != null)
                     {
-                        type = TxTypes.TransferFungible,
-                        expiry = DateTimeOffset.UtcNow.AddSeconds(30).ToUnixTimeMilliseconds(),
-                        maxGas = (ulong)accountManager.Settings.scriptlessMaxGas,
-                        maxData = (ulong)accountManager.Settings.scriptlessMaxData,
-                        gasFrom = new Bytes32(source.GetPublicKey()),
-                        payload = new SmallString(accountManager.WalletIdentifier),
-                        msg = new TxMsgTransferFungible
-                        {
-                            to = new Bytes32(destination.GetPublicKey()),
-                            tokenId = tokenCarbonId,
-                            amount = (ulong)bigIntAmount
-                        }
-                    };
+                        return WalletTransactionDraftResult.Fail(fuelError);
+                    }
 
                     var description = BuildDescription(symbol, amount, decimals, destination);
-                    var plan = WalletTransactionDraft.ForCarbon(description, tx, chain, gasPrice, gasLimit);
+                    var plan = WalletTransactionDraft.ForCarbon(description, tx, chain, estimate);
                     return WalletTransactionDraftResult.CreateSuccess(plan, bigIntAmount);
                 }
                 catch (Exception e)
@@ -119,24 +124,48 @@ namespace Poltergeist.Wallet
 
             try
             {
-                var sb = new ScriptBuilder();
-                sb.AllowGas(source, Address.Null, gasPrice, gasLimit);
+                var transferWholeKcalBalance = symbol == "KCAL" && amount == availableBalance;
+                var (script, estimate) = await accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
+                    accountManager.Settings.nexusName,
+                    chain,
+                    null,
+                    source.GetPublicKey(),
+                    (gasPrice, gasLimit) =>
+                    {
+                        var sb = new ScriptBuilder();
+                        sb.AllowGas(source, Address.Null, gasPrice, gasLimit);
 
-                if (symbol == "KCAL" && amount == availableBalance)
+                        if (transferWholeKcalBalance)
+                        {
+                            sb.TransferBalance(symbol, source, destination);
+                        }
+                        else
+                        {
+                            sb.TransferTokens(symbol, source, destination, bigIntAmount);
+                        }
+
+                        sb.SpendGas(source);
+                        return sb.EndScript();
+                    },
+                    // A KCAL transfer takes the amount from the balance that also pays the gas.
+                    fuelMoved: symbol == DomainSettings.FuelTokenSymbol ? bigIntAmount : BigInteger.Zero);
+
+                // A transfer of the whole KCAL balance moves whatever is left after the gas, so only
+                // the offer has to fit into the balance.
+                var fuelError = _feeRequirement.DescribeMissingFuel(estimate,
+                    symbol == DomainSettings.FuelTokenSymbol && !transferWholeKcalBalance ? bigIntAmount : BigInteger.Zero);
+                if (fuelError != null)
                 {
-                    sb.TransferBalance(symbol, source, destination);
-                }
-                else
-                {
-                    sb.TransferTokens(symbol, source, destination, bigIntAmount);
+                    return WalletTransactionDraftResult.Fail(fuelError);
                 }
 
-                sb.SpendGas(source);
-                var script = sb.EndScript();
-
-                var description = BuildDescription(symbol, amount, decimals, destination);
-                var plan = WalletTransactionDraft.ForSingleScript(description, script, chain, gasPrice, gasLimit, ProofOfWork.None);
-                return WalletTransactionDraftResult.CreateSuccess(plan, bigIntAmount);
+                // TransferBalance moves what is left after the chain holds the gas offer back. The
+                // recipient therefore gets the balance minus the offer, and the unused part of the
+                // offer comes back to the sender.
+                var sentAmount = transferWholeKcalBalance ? BigInteger.Max(availableBalance - estimate.MaxGas, BigInteger.Zero) : bigIntAmount;
+                var description = BuildDescription(symbol, sentAmount, decimals, destination);
+                var plan = WalletTransactionDraft.ForSingleScript(description, script, chain, estimate, ProofOfWork.None);
+                return WalletTransactionDraftResult.CreateSuccess(plan, sentAmount);
             }
             catch (Exception e)
             {
@@ -144,10 +173,74 @@ namespace Poltergeist.Wallet
             }
         }
 
+        /// <summary>
+        /// Returns the largest amount of the token the current account can send to the destination,
+        /// in atoms.
+        /// </summary>
+        /// <remarks>
+        /// Only KCAL pays the fee of a transfer, and it pays it from the balance it moves. The chain
+        /// holds the gas offer of a Carbon transfer back first, so the largest KCAL transfer is the
+        /// balance minus that offer. The planner prices the offer without the node, and the amount
+        /// does not change it. A transfer of the whole KCAL balance as a VM script moves what is left
+        /// after the gas (TransferBalance), so there the largest amount is the whole balance.
+        /// </remarks>
+        public async Task<BigInteger> GetMaxTransferAsync(string symbol, string destinationText)
+        {
+            var accountManager = _accountProvider();
+            var state = accountManager?.CurrentState;
+            if (state == null)
+            {
+                return BigInteger.Zero;
+            }
+
+            var available = state.GetAvailableAmount(symbol);
+            if (symbol != DomainSettings.FuelTokenSymbol || accountManager.Settings.useVmTransactions || !FitsNativeTransfer(available))
+            {
+                return available;
+            }
+
+            Address source;
+            Address destination;
+            try
+            {
+                source = Address.Parse(state.address);
+                destination = Address.Parse(destinationText);
+            }
+            catch
+            {
+                // The draft reports a bad address, so the balance stays the limit here.
+                return available;
+            }
+
+            var offer = await accountManager.CarbonFeeEstimator.PlanGasOfferAsync(BuildTransferMsg(accountManager, symbol, source, destination, available));
+            return available > offer ? available - offer : BigInteger.Zero;
+        }
+
+        // Returns the Carbon message that transfers the amount of the token. The gas fields stay at
+        // zero until the estimate fills them in. They take the same number of bytes whatever their
+        // value, so the transaction the estimator measures already has its final size.
+        // No expiry is set here. The send path sets it against the expiry window of the chain, at
+        // signing time, so it cannot run out while the user reads the draft.
+        private static TxMsg BuildTransferMsg(AccountManager accountManager, string symbol, Address source, Address destination, BigInteger amount)
+        {
+            return new TxMsg
+            {
+                type = TxTypes.TransferFungible,
+                gasFrom = new Bytes32(source.GetPublicKey()),
+                payload = new SmallString(accountManager.WalletIdentifier),
+                msg = new TxMsgTransferFungible
+                {
+                    to = new Bytes32(destination.GetPublicKey()),
+                    tokenId = Tokens.GetTokenCarbonId(symbol, accountManager.CurrentPlatform),
+                    amount = (ulong)amount
+                }
+            };
+        }
+
         private static string BuildDescription(string symbol, BigInteger amount, uint decimals, Address destination)
         {
             var precision = AccountManager.Instance?.Settings?.balanceDisplayPrecision ?? 4;
-            return $"Transfer {WalletAmountFormatter.Format(amount, decimals, precision)} {symbol}\nDestination: {destination}";
+            return $"Transfer {WalletAmountFormatter.Format(amount, decimals, precision)} {symbol}\nDestination: {WalletTextFormatter.AbbreviateMiddleForDisplay(destination.Text, 6, 6)}";
         }
 
         private bool TryValidateTransferRequest(AccountManager accountManager, string symbol, BigInteger requestedAmount, string destinationText, out Address source, out Address destination, out BigInteger amount, out uint decimals, out BigInteger bigIntAmount, out BigInteger availableBalance, out string error)
@@ -237,22 +330,5 @@ namespace Poltergeist.Wallet
             return BigInteger.Pow(10, exponent);
         }
 
-        private bool EnsureKcal(AccountManager accountManager, BigInteger minAmount, out string error)
-        {
-            var success = true;
-            string localError = null;
-
-            _feeRequirement.EnsureKcal(minAmount, (feeResult, err) =>
-            {
-                if (feeResult != PromptResult.Success)
-                {
-                    success = false;
-                    localError = string.IsNullOrEmpty(err) ? "KCAL is required to make transactions!" : err;
-                }
-            });
-
-            error = localError;
-            return success;
-        }
     }
 }

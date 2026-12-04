@@ -20,25 +20,29 @@ namespace Poltergeist.Wallet
     }
 
     /// <summary>
-    /// Simple queue that stores the next message that must be shown to the player.
+    /// The messages waiting to be shown to the user. The UI takes them out one at a time.
     /// </summary>
+    /// <remarks>
+    /// It is a real queue on purpose. It used to hold one message only, so a second Push before the
+    /// UI had run, which happens when two warnings appear in one frame, replaced the first message
+    /// and said nothing.
+    /// </remarks>
     public sealed class WalletMessageQueue
     {
-        private WalletUserMessage? _pendingMessage;
+        private readonly System.Collections.Generic.Queue<WalletUserMessage> _pending = new();
 
-        public bool HasPending => _pendingMessage.HasValue;
+        public bool HasPending => _pending.Count > 0;
 
         public void Push(string body, string title = "Warning", MessageKind kind = MessageKind.Default)
         {
-            _pendingMessage = new WalletUserMessage(title, body, kind);
+            _pending.Enqueue(new WalletUserMessage(title, body, kind));
         }
 
         public bool TryDequeue(out WalletUserMessage message)
         {
-            if (_pendingMessage.HasValue)
+            if (_pending.Count > 0)
             {
-                message = _pendingMessage.Value;
-                _pendingMessage = null;
+                message = _pending.Dequeue();
                 return true;
             }
 
@@ -48,7 +52,7 @@ namespace Poltergeist.Wallet
 
         public void Clear()
         {
-            _pendingMessage = null;
+            _pending.Clear();
         }
     }
 }

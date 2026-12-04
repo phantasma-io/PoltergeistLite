@@ -23,7 +23,10 @@ namespace Poltergeist.UiToolkit
         private readonly Action<string> setStatus;
 
         private VisualElement sendProgressPanel;
-        private Label sendProgressLabel;
+        private Label sendProgressTitle;
+        private WalletUiFullHeightLabel sendProgressLabel;
+        private VisualElement sendProgressFeeBlock;
+        private Label sendProgressFeeLabel;
         private VisualElement confirmationPanel;
         private Label confirmationLabel;
 
@@ -57,14 +60,26 @@ namespace Poltergeist.UiToolkit
             this.verificationPanel = verificationPanel;
         }
 
-        public Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+        public Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
             sendProgressTcs = new TaskCompletionSource<PromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            // The title names the number of transactions. The text below it starts with the
+            // description itself, so the window does not say the same thing twice.
+            if (sendProgressTitle != null)
+            {
+                sendProgressTitle.text = txCount > 1 ? $"Preparing {txCount} transactions" : "Preparing transaction";
+            }
+
             if (sendProgressLabel != null)
             {
-                sendProgressLabel.text = string.IsNullOrWhiteSpace(description)
-                    ? "Preparing transaction..."
-                    : description;
+                sendProgressLabel.text = description ?? string.Empty;
+            }
+
+            if (sendProgressFeeLabel != null)
+            {
+                var hasFee = !string.IsNullOrWhiteSpace(feeSummary);
+                sendProgressFeeLabel.text = hasFee ? feeSummary : string.Empty;
+                sendProgressFeeBlock.style.display = hasFee ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
             HideOtherPanels();
@@ -113,9 +128,21 @@ namespace Poltergeist.UiToolkit
         private VisualElement BuildSendProgressPanel()
         {
             var panel = WalletUiCommon.CreateModalPanel(540, 900);
+            // These two dialogs hang on the centered modal overlay, so a percentage width with a
+            // hard cap stays full-size on desktop (capped at 540) but shrinks to fit a phone screen.
+            panel.style.width = new Length(100, LengthUnit.Percent);
+            panel.style.maxWidth = 540;
+            // The height is capped the same way the list dialog caps it. The description can be
+            // long, and without a cap the panel grew past the screen and its text was drawn over
+            // the title and over the buttons.
+            panel.style.maxHeight = new Length(90, LengthUnit.Percent);
+            panel.style.minHeight = 0;
+            panel.style.flexShrink = 1;
+            panel.style.flexGrow = 0;
+            panel.style.overflow = Overflow.Hidden;
             panel.style.display = DisplayStyle.None;
 
-            var title = new Label("Preparing transaction")
+            sendProgressTitle = new Label("Preparing transaction")
             {
                 style =
                 {
@@ -123,13 +150,14 @@ namespace Poltergeist.UiToolkit
                     fontSize = 20,
                     color = WalletUiTheme.TextPrimary,
                     marginBottom = 10,
-                    unityTextAlign = TextAnchor.MiddleCenter
+                    unityTextAlign = TextAnchor.MiddleCenter,
+                    flexShrink = 0
                 }
             };
-            ApplyDefaultFont(title);
-            panel.Add(title);
+            ApplyDefaultFont(sendProgressTitle);
+            panel.Add(sendProgressTitle);
 
-            sendProgressLabel = new Label(string.Empty)
+            sendProgressLabel = new WalletUiFullHeightLabel(string.Empty)
             {
                 style =
                 {
@@ -141,7 +169,38 @@ namespace Poltergeist.UiToolkit
                 }
             };
             ApplyDefaultFont(sendProgressLabel);
-            panel.Add(sendProgressLabel);
+
+            // The text sits in a scroll view, so the title and the buttons keep their place
+            // whatever the description says.
+            panel.Add(WalletUiCommon.CreateTextScrollView(sendProgressLabel));
+
+            // The price sits under the text, in a block that does not scroll. A long description
+            // then cannot push the price out of sight while the Send button stays visible. The
+            // line on top sets the price apart from the text.
+            sendProgressFeeBlock = new VisualElement
+            {
+                style =
+                {
+                    flexShrink = 0,
+                    borderTopWidth = 1,
+                    borderTopColor = WalletUiTheme.Divider,
+                    paddingTop = 10,
+                    display = DisplayStyle.None
+                }
+            };
+            sendProgressFeeLabel = new Label(string.Empty)
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextPrimary,
+                    fontSize = 15,
+                    unityTextAlign = TextAnchor.MiddleCenter,
+                    whiteSpace = WhiteSpace.Normal
+                }
+            };
+            ApplyDefaultFont(sendProgressFeeLabel);
+            sendProgressFeeBlock.Add(sendProgressFeeLabel);
+            panel.Add(sendProgressFeeBlock);
 
             var buttons = new VisualElement
             {
@@ -149,7 +208,8 @@ namespace Poltergeist.UiToolkit
                 {
                     flexDirection = FlexDirection.Row,
                     justifyContent = Justify.FlexEnd,
-                    marginTop = 8
+                    marginTop = 8,
+                    flexShrink = 0
                 }
             };
             var cancelBtn = WalletUiCommon.CreateSecondaryButton("Cancel", OnSendProgressCancel, 16, 36);
@@ -169,6 +229,10 @@ namespace Poltergeist.UiToolkit
         private VisualElement BuildConfirmationPanel()
         {
             var panel = WalletUiCommon.CreateModalPanel(540, 900);
+            // These two dialogs hang on the centered modal overlay, so a percentage width with a
+            // hard cap stays full-size on desktop (capped at 540) but shrinks to fit a phone screen.
+            panel.style.width = new Length(100, LengthUnit.Percent);
+            panel.style.maxWidth = 540;
             panel.style.display = DisplayStyle.None;
 
             var title = new Label("Confirming transaction")
@@ -226,7 +290,8 @@ namespace Poltergeist.UiToolkit
         {
             if (confirmationLabel != null)
             {
-                confirmationLabel.text = $"Confirming transaction {hash}...";
+                // The title already says "Confirming transaction", so the text names the hash alone.
+                confirmationLabel.text = $"Hash: {WalletTextFormatter.AbbreviateMiddleForDisplay(hash.ToString())}";
             }
 
             HideOtherPanels();
@@ -292,7 +357,7 @@ namespace Poltergeist.UiToolkit
         {
             if (confirmationLabel != null)
             {
-                confirmationLabel.text = $"Confirming transaction {confirmationHash}... ({checkIndex})";
+                confirmationLabel.text = $"Hash: {WalletTextFormatter.AbbreviateMiddleForDisplay(confirmationHash.ToString())} ({checkIndex})";
             }
         }
 
@@ -319,9 +384,9 @@ namespace Poltergeist.UiToolkit
             if (string.IsNullOrEmpty(error) && confirmationRefreshBalance)
             {
                 var accountManager = accountProvider();
-                accountManager?.RefreshBalances(true, PlatformKind.None, () =>
+                accountManager?.RefreshBalances(true, () =>
                 {
-                    accountManager.RefreshHistory(true, accountManager.CurrentPlatform);
+                    accountManager.RefreshHistory(true);
                     tcs?.TrySetResult((hash, txResult, error));
                 });
                 return;
@@ -329,7 +394,7 @@ namespace Poltergeist.UiToolkit
 
             if (string.IsNullOrEmpty(error))
             {
-                accountProvider()?.RefreshHistory(true, accountProvider()?.CurrentPlatform ?? PlatformKind.None);
+                accountProvider()?.RefreshHistory(true);
             }
 
             tcs?.TrySetResult((hash, txResult, error));

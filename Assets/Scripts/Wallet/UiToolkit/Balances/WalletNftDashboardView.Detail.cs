@@ -599,8 +599,12 @@ namespace Poltergeist.UiToolkit.Balances
                 foreach (var property in token.Properties)
                 {
                     var label = property.Key?.Replace("_", " ");
-                    var formatted = FormatAttributeValue(property.Value, out var truncated);
-                    AddProp(label, formatted, valueTooltip: truncated ? property.Value : null);
+                    // A property holds one of three kinds of value and is not a string. An array and
+                    // a struct have to be turned into text before the length is checked. Otherwise
+                    // they appear as an empty trait.
+                    var described = WalletTextFormatter.DescribeVmValue(property.Value);
+                    var formatted = FormatAttributeValue(described, out var truncated);
+                    AddProp(label, formatted, valueTooltip: truncated ? described : null);
                 }
             }
 
@@ -624,19 +628,11 @@ namespace Poltergeist.UiToolkit.Balances
         private void UpdateDetailActions(string symbol, TokenDataResult token, bool locked, AccountManager accountManager)
         {
             var platform = accountManager.CurrentPlatform;
-            var settings = accountManager.Settings;
-            var devMode = settings?.devMode ?? false;
-            var nexusKind = settings?.nexusKind ?? NexusKind.Main_Net;
 
-            var canSend = false;
-            if (!locked && platform == PlatformKind.Phantasma && Tokens.GetToken(symbol, platform, out var tokenInfo) && !string.IsNullOrEmpty(tokenInfo.Flags) && tokenInfo.IsTransferable())
-            {
-                var allowTransfer = tokenInfo.IsFungible()
-                    || devMode
-                    || nexusKind == NexusKind.Test_Net
-                    || nexusKind == NexusKind.Dev_Net; // NFT transfers enabled on test/dev nets or dev mode; fungible transfers always allowed.
-                canSend = allowTransfer;
-            }
+            // Transfers are allowed on every nexus, and developer mode does not change that. The
+            // conditions are that the chain lets the token be transferred and that this item is not
+            // locked.
+            var canSend = !locked && platform == PlatformKind.Phantasma && Tokens.GetToken(symbol, platform, out var tokenInfo) && !string.IsNullOrEmpty(tokenInfo.Flags) && tokenInfo.IsTransferable();
 
             SetActionButtonState(detailSendButton, canSend);
             detailSendButton.style.display = canSend ? DisplayStyle.Flex : DisplayStyle.None;
@@ -694,7 +690,10 @@ namespace Poltergeist.UiToolkit.Balances
             foreach (var entry in token.Infusion)
             {
                 var symbol = entry.Key;
-                var amountOrId = entry.Value;
+                // This is always a single value, so Text is read directly. Reading the value as a
+                // string returns null for a struct and for an array, and the amount would then be
+                // added up as zero without any sign of it.
+                var amountOrId = entry.Value?.Text;
                 if (Tokens.GetToken(symbol, platform, out var tok) && tok.IsFungible())
                 {
                     if (!BigInteger.TryParse(amountOrId, out var rawAmount))
@@ -804,7 +803,10 @@ namespace Poltergeist.UiToolkit.Balances
                     continue;
                 }
 
-                var infusedId = entry.Value;
+                // An id is always a single value. Text is read directly, so that a struct or an
+                // array is treated as no usable id. Reading the value as a string would turn it
+                // into null and pass it on to the row builder.
+                var infusedId = entry.Value?.Text;
                 if (string.IsNullOrWhiteSpace(infusedId))
                 {
                     continue;
@@ -1101,7 +1103,7 @@ namespace Poltergeist.UiToolkit.Balances
                 truncated = true;
                 var head = Math.Max(8, monolithicMax / 2 - 2);
                 var tail = Math.Max(8, monolithicMax - head - 3);
-                var abbreviated = WalletUiCommon.AbbreviateMiddle(trimmed, head, tail);
+                var abbreviated = WalletTextFormatter.AbbreviateMiddle(trimmed, head, tail);
                 return $"{abbreviated} (len {trimmed.Length})";
             }
 

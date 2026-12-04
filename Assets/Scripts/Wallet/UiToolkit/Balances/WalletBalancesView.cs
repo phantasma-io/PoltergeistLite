@@ -23,7 +23,6 @@ namespace Poltergeist.UiToolkit.Balances
         private readonly WalletBalancePresenter presenter;
         private readonly WalletBalanceViewState viewState;
         private readonly WalletUiSignals uiSignals;
-        private readonly Action onReady;
         private readonly Action onShowBalances;
         private readonly Action onShowHistory;
         private readonly Action onShowAccount;
@@ -47,13 +46,12 @@ namespace Poltergeist.UiToolkit.Balances
         private Button navExit;
         private EventCallback<KeyDownEvent> tabBlockHandler;
 
-        public WalletBalancesView(VisualElement host, WalletApplicationContext context, Action onReady, Action onShowBalances, Action onShowHistory, Action onShowAccount, Action onShowSettings, Action onExit, Action<string> onShowToken)
+        public WalletBalancesView(VisualElement host, WalletApplicationContext context, Action onShowBalances, Action onShowHistory, Action onShowAccount, Action onShowSettings, Action onExit, Action<string> onShowToken)
         {
             this.context = context ?? throw new ArgumentNullException(nameof(context));
             presenter = context.BalancePresenter ?? throw new ArgumentNullException(nameof(context.BalancePresenter));
             viewState = presenter.State ?? throw new ArgumentNullException(nameof(presenter.State));
             uiSignals = context.UiSignals ?? throw new ArgumentNullException(nameof(context.UiSignals));
-            this.onReady = onReady;
             this.onShowBalances = onShowBalances ?? throw new ArgumentNullException(nameof(onShowBalances));
             this.onShowHistory = onShowHistory ?? throw new ArgumentNullException(nameof(onShowHistory));
             this.onShowAccount = onShowAccount ?? throw new ArgumentNullException(nameof(onShowAccount));
@@ -148,10 +146,6 @@ namespace Poltergeist.UiToolkit.Balances
             content.Add(listWrapper);
 
             var footer = WalletUiCommon.BuildWalletNavBar(out navBalances, out navHistory, out navAccount, out navExit, () => onShowBalances?.Invoke(), () => onShowHistory?.Invoke(), () => onShowAccount?.Invoke(), () => onExit?.Invoke());
-            if (navExit != null)
-            {
-                navExit.text = "Wallets";
-            }
             footer.style.flexShrink = 0;
             content.Add(footer);
 
@@ -172,7 +166,6 @@ namespace Poltergeist.UiToolkit.Balances
         {
             uiSignals.BalancesUpdated -= OnBalancesUpdated;
             uiSignals.BalancesRefreshStarted -= OnBalancesRefreshStarted;
-            refreshButton.clicked -= OnRefreshClicked;
         }
 
         private void RequestInitialRefresh()
@@ -297,21 +290,32 @@ namespace Poltergeist.UiToolkit.Balances
 
                 listView.Clear();
 
+                // The screen goes empty only when a refresh has nothing to show yet. As soon as
+                // the refresh produces rows, those rows stay on screen until it finishes, and the
+                // status line says that it is still running.
+                // Clearing the list on every refresh made an ordinary update look like a reload
+                // from nothing. It also threw away the first rows the wallet already had. The
+                // token balances and the staking figures are ready one wave of requests before
+                // the NFT counts of each collection arrive.
+                // A running refresh still wins over an old error message, the same as before.
                 if (snapshot.IsRefreshing)
                 {
-                    SetStatus("Fetching balances...");
-                    NotifyReady("refreshing");
-                    return;
+                    if (filteredBalances.Count == 0)
+                    {
+                        SetStatus("Fetching balances...");
+                        summaryLabel.text = string.Empty;
+                        NotifyReady("refreshing");
+                        return;
+                    }
                 }
-
-                if (snapshot.HasError)
+                else if (snapshot.HasError)
                 {
                     SetStatus(snapshot.ErrorMessage);
                     NotifyReady("error");
                     return;
                 }
 
-                SetStatus(string.Empty);
+                SetStatus(snapshot.IsRefreshing ? "Fetching balances..." : string.Empty);
                 summaryLabel.text = filteredBalances.Count == 1 ? "1 asset" : $"{filteredBalances.Count} assets";
 
                 foreach (var entry in filteredBalances)
@@ -373,7 +377,6 @@ namespace Poltergeist.UiToolkit.Balances
 
             readyNotified = true;
             Log.Write($"{LogPrefix}Balances view ready ({reason}).");
-            onReady?.Invoke();
         }
 
         public void ForceRefresh()
@@ -448,7 +451,7 @@ namespace Poltergeist.UiToolkit.Balances
             var isSoulMaster = WalletUiCommon.IsSoulMaster(accountManager);
             var isSoulToken = string.Equals(entry.Symbol, DomainSettings.StakingTokenSymbol, StringComparison.OrdinalIgnoreCase);
 
-            var iconTexture = ResourceManager.Instance?.GetToken(entry.Symbol, platform) as Texture2D;
+            var iconTexture = TextureProvider.Instance?.GetTokenIcon(entry.Symbol, platform) as Texture2D;
             if (iconTexture != null)
             {
                 var icon = new Image
@@ -553,7 +556,7 @@ namespace Poltergeist.UiToolkit.Balances
                         flexShrink = 0
                     }
                 };
-                var openButton = WalletUiCommon.CreateOutlineButton(entry.Fungible ? "Open Asset" : "Open Asset", () => OpenToken(entry.Symbol), 14, 32);
+                var openButton = WalletUiCommon.CreateOutlineButton("Open Asset", () => OpenToken(entry.Symbol), 14, 32);
                 openButton.style.minWidth = 120;
                 openButton.style.paddingLeft = 14;
                 openButton.style.paddingRight = 14;

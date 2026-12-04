@@ -65,6 +65,9 @@ namespace Poltergeist.UiToolkit.Accounts
         private TaskCompletionSource<string> chainPickerTcs;
         private SubHeaderElements subHeader;
         private List<Button> actionButtons = new List<Button>();
+        private VisualElement actionRowHost;
+        private Button[] actionCloudButtons;
+        private bool actionRowResolved;
 
         public WalletAccountView(VisualElement host, WalletApplicationContext context, WalletUiModalHost modalHost, IWalletAuthUi sharedAuthUi, Action onShowBalances, Action onShowHistory, Action onShowAccount, Action onShowSettings, Action onExit)
         {
@@ -78,7 +81,8 @@ namespace Poltergeist.UiToolkit.Accounts
                 SetStatusText,
                 SetActionsEnabled,
                 ShowSendProgressAsync,
-                StartConfirmationAsync);
+                StartConfirmationAsync,
+                ConfirmSendAnywayAsync);
             transactionOrchestrator = new WalletTransactionOrchestrator(() => AccountManager.Instance, transactionUi);
             this.sharedAuthUi = sharedAuthUi ?? throw new ArgumentNullException(nameof(sharedAuthUi));
             this.modalHost = modalHost ?? throw new ArgumentNullException(nameof(modalHost));
@@ -225,19 +229,7 @@ namespace Poltergeist.UiToolkit.Accounts
                     borderTopLeftRadius = WalletUiTheme.RadiusMedium,
                     borderTopRightRadius = WalletUiTheme.RadiusMedium,
                     borderBottomLeftRadius = WalletUiTheme.RadiusMedium,
-                    borderBottomRightRadius = WalletUiTheme.RadiusMedium,
-                    borderLeftWidth = 0,
-                    borderRightWidth = 0,
-                    borderTopWidth = 0,
-                    borderBottomWidth = 0,
-                    borderLeftColor = Color.clear,
-                    borderRightColor = Color.clear,
-                    borderTopColor = Color.clear,
-                    borderBottomColor = Color.clear,
-                    paddingTop = 0,
-                    paddingBottom = 0,
-                    paddingLeft = 0,
-                    paddingRight = 0
+                    borderBottomRightRadius = WalletUiTheme.RadiusMedium
                 }
             };
             ApplyDefaultFont(qrImage);
@@ -261,18 +253,92 @@ namespace Poltergeist.UiToolkit.Accounts
 
             var signBtn = WalletUiCommon.CreateSecondaryButton("Sign Message", () => OnSignMessageAsync().Forget(ex => Log.WriteWarning($"{LogPrefix}Sign message failed: {ex}")), 14, 32);
             var verifyBtn = WalletUiCommon.CreateSecondaryButton("Verify Signature", () => OnVerifySignatureAsync().Forget(ex => Log.WriteWarning($"{LogPrefix}Verify signature failed: {ex}")), 14, 32);
+            var scanBtn = WalletUiCommon.CreateSecondaryButton("Connect dApp", OpenQrScanner, 14, 32);
             signBtn.style.minWidth = 160;
             verifyBtn.style.minWidth = 170;
-            var actionCloud = WalletUiCommon.CreateButtonRow(8f, migrateButton, setNameButton, proofBtn, signBtn, verifyBtn);
-            content.Add(actionCloud);
+            scanBtn.style.minWidth = 150;
+            actionCloudButtons = new[] { migrateButton, setNameButton, proofBtn, signBtn, verifyBtn, scanBtn };
+            // Wide layouts keep all actions on one centered row. A narrow (mobile) layout wraps that
+            // row into an uneven staircase, so once the real width is known we rebuild the narrow case
+            // as an even 2-column grid. The desktop row is left exactly as before.
+            actionRowHost = new VisualElement { style = { flexDirection = FlexDirection.Column } };
+            actionRowHost.Add(WalletUiCommon.CreateButtonRow(8f, actionCloudButtons));
+            actionRowHost.RegisterCallback<GeometryChangedEvent>(OnActionRowGeometry);
+            content.Add(actionRowHost);
 
-            actionButtons.AddRange(new[] { ethExplorerBtn, bscExplorerBtn, neoExplorerBtn, exportWifBtn, exportHexBtn, migrateButton, setNameButton, proofBtn, signBtn, verifyBtn });
+            actionButtons.AddRange(new[] { ethExplorerBtn, bscExplorerBtn, neoExplorerBtn, exportWifBtn, exportHexBtn, migrateButton, setNameButton, proofBtn, signBtn, verifyBtn, scanBtn });
 
             var footer = WalletUiCommon.BuildWalletNavBar(out navBalances, out navHistory, out navAccount, out navExit, () => onShowBalances?.Invoke(), () => onShowHistory?.Invoke(), () => onShowAccount?.Invoke(), () => onExit?.Invoke());
             content.Add(footer);
 
             root.Add(content);
             BuildModal(root);
+        }
+
+        // The action row is built flat (one centered row) for wide layouts. The first time we learn
+        // the real width, a narrow layout is rebuilt as an even 2-column grid so the buttons line up
+        // as columns instead of a centered staircase. Resolved once; desktop keeps the flat row.
+        private void OnActionRowGeometry(GeometryChangedEvent evt)
+        {
+            if (actionRowResolved)
+            {
+                return;
+            }
+
+            var width = evt.newRect.width;
+            if (width <= 1f)
+            {
+                return;
+            }
+
+            actionRowResolved = true;
+            if (width < 640f)
+            {
+                BuildCompactActionGrid();
+            }
+        }
+
+        private void BuildCompactActionGrid()
+        {
+            if (actionRowHost == null || actionCloudButtons == null)
+            {
+                return;
+            }
+
+            actionRowHost.Clear();
+            var grid = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    flexWrap = Wrap.Wrap,
+                    justifyContent = Justify.Center,
+                    alignSelf = Align.Center,
+                    width = new Length(100, LengthUnit.Percent)
+                }
+            };
+            ApplyDefaultFont(grid);
+
+            foreach (var btn in actionCloudButtons)
+            {
+                if (btn == null)
+                {
+                    continue;
+                }
+
+                // Equal flexible columns: two per row, every button the same width - no staircase.
+                btn.style.minWidth = 0;
+                btn.style.flexGrow = 1;
+                btn.style.flexShrink = 1;
+                btn.style.flexBasis = new Length(42, LengthUnit.Percent);
+                btn.style.marginLeft = 4;
+                btn.style.marginRight = 4;
+                btn.style.marginTop = 4;
+                btn.style.marginBottom = 4;
+                grid.Add(btn);
+            }
+
+            actionRowHost.Add(grid);
         }
 
         private void UpdateLabels(string accountName, string address, NexusKind nexusKind, string nexusName = null)
@@ -504,14 +570,27 @@ namespace Poltergeist.UiToolkit.Accounts
             }
 
             var oldWif = accountManager.CurrentWif;
-            var newKeys = PhantasmaKeys.FromWIF(wif);
+            PhantasmaKeys newKeys;
+            try
+            {
+                newKeys = PhantasmaKeys.FromWIF(wif);
+            }
+            catch (Exception)
+            {
+                // The WIF the user typed. A WIF in the wrong form used to stop the whole flow
+                // without a word, because the exception only reached the log, and the user was told
+                // nothing.
+                SetStatus("Invalid target WIF.");
+                return;
+            }
+
             if (newKeys.Address.Text == accountManager.CurrentState.address)
             {
                 SetStatus("Provide a different target WIF.");
                 return;
             }
 
-            var plan = accountAdminService.BuildMigrateDraft(newKeys.Address);
+            var plan = await accountAdminService.BuildMigrateDraftAsync(newKeys.Address);
             if (!plan.Success)
             {
                 SetStatus(plan.Error);
@@ -593,7 +672,7 @@ namespace Poltergeist.UiToolkit.Accounts
                 return;
             }
 
-            var draft = accountAdminService.BuildRegisterNameDraft(name, accountManager.CurrentState.address);
+            var draft = await accountAdminService.BuildRegisterNameDraftAsync(name, accountManager.CurrentState.address);
             if (!draft.Success)
             {
                 SetStatus(draft.Error);
@@ -607,7 +686,7 @@ namespace Poltergeist.UiToolkit.Accounts
             {
                 SetStatus("Name registration sent.");
                 RefreshView();
-                accountManager.RefreshHistory(true, PlatformKind.Phantasma);
+                accountManager.RefreshHistory(true);
                 await PromptRenameLocalNameAsync(name);
             }
             else
@@ -841,32 +920,6 @@ namespace Poltergeist.UiToolkit.Accounts
             return (chain, messageResult.input, sigResult.input);
         }
 
-        private static string NormalizeChain(string input)
-        {
-            if (string.IsNullOrWhiteSpace(input))
-            {
-                return null;
-            }
-
-            var value = input.Trim();
-            if (value.Equals("phantasma", StringComparison.OrdinalIgnoreCase))
-            {
-                return "Phantasma";
-            }
-
-            if (value.Equals("ethereum", StringComparison.OrdinalIgnoreCase) || value.Equals("eth", StringComparison.OrdinalIgnoreCase))
-            {
-                return "Ethereum";
-            }
-
-            if (value.Equals("neo legacy", StringComparison.OrdinalIgnoreCase) || value.Equals("neo", StringComparison.OrdinalIgnoreCase))
-            {
-                return "Neo Legacy";
-            }
-
-            return null;
-        }
-
         private Task<string> ShowChainPickerAsync()
         {
             HideModal();
@@ -955,6 +1008,28 @@ namespace Poltergeist.UiToolkit.Accounts
             transactionDialogs.RegisterBlockingPanels(null, chainPickerPanel, copyPanel, verificationPanel);
         }
 
+        private void OpenQrScanner()
+        {
+            // Connect to a dApp by scanning its pairing QR (cross-device) OR pasting its pairing link
+            // from the clipboard (camera-free, for desktop); both feed the URI to the same deeplink
+            // endpoint the OS uses. The scanner releases the camera when it closes.
+            var scannerView = new WalletUiQrScannerView(
+                modalHost,
+                ApplyDefaultFont,
+                "Connect to dApp",
+                "Scan the dApp's QR code, or paste its pairing link from the clipboard.",
+                "That QR is not a Phantasma pairing code. Keep scanning.",
+                text => WalletQrScanner.IsPairingUri(text) ? text.Trim() : null,
+                // A same-device sym pairing returns its sessionEstablished through the deeplink
+                // callback (openUrl), so this MUST open the response URL - the old no-op dropped it
+                // and left the dApp hanging. A cross-device relay pairing answers over the relay, so
+                // this callback is simply never invoked there (mirrors OnDeepLink's openUrl).
+                uri => LinkConnectorHost.Instance?.DeeplinkEndpoint?.TryHandle(
+                    uri, responseUrl => Application.OpenURL(responseUrl)),
+                enableClipboardPaste: true);
+            scannerView.Open();
+        }
+
         private Task<(PromptResult result, string input)> ShowModalAsync(string title, string caption, int minLength, int maxLength, bool allowEmpty = false, bool hasInput = true, bool multiline = false, bool isPassword = false)
         {
             return WalletUiModalHelper.ShowPromptAsync(
@@ -975,10 +1050,10 @@ namespace Poltergeist.UiToolkit.Accounts
                 cancelResult: PromptResult.Failure);
         }
 
-        private Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+        private Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
             return transactionDialogs != null
-                ? transactionDialogs.ShowSendProgressAsync(description, txCount)
+                ? transactionDialogs.ShowSendProgressAsync(description, feeSummary, txCount)
                 : Task.FromResult(PromptResult.Failure);
         }
 
@@ -988,6 +1063,15 @@ namespace Poltergeist.UiToolkit.Accounts
                 ? transactionDialogs.StartConfirmationAsync(hash, refreshBalanceAfterConfirmation)
                 : Task.FromResult((Hash.Null, (TransactionResult)null, "Transaction UI is not ready."));
         }
+
+        // The send path asks this before it sends a transaction the node expects to fail. The
+        // Enter key does not answer it, so a stray keystroke cannot send the transaction.
+        private async Task<bool> ConfirmSendAnywayAsync(string warning)
+        {
+            var result = await WalletUiModalHelper.ShowConfirmAsync(modalHost, "Warning", warning, "Send anyway", "Cancel", enterConfirms: false);
+            return result == PromptResult.Success;
+        }
+
 
         private void HideModal()
         {
@@ -1040,10 +1124,14 @@ namespace Poltergeist.UiToolkit.Accounts
                 return true;
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
+            // This only asks whether the wallet holds any fuel at all, so that a user with an empty
+            // wallet is told before filling in a form.
+            // How much fuel is really needed is not known until the transaction has been priced. The
+            // draft services check that against the real gas offer once it exists.
+            // A fixed threshold here used to refuse transactions that cost a fraction of it, and to
+            // accept ones that cost thousands of times more.
             var tcs = new TaskCompletionSource<(PromptResult result, string error)>(TaskCreationOptions.RunContinuationsAsynchronously);
-            feeRequirement.EnsureKcal(minFee, (result, error) => tcs.TrySetResult((result, error)));
+            feeRequirement.EnsureKcal(System.Numerics.BigInteger.One, (result, error) => tcs.TrySetResult((result, error)));
             var (res, errorText) = await tcs.Task;
             if (res == PromptResult.Success)
             {

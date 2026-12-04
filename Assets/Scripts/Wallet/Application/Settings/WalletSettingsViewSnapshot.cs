@@ -25,9 +25,6 @@ namespace Poltergeist.Wallet
             string[] logLevelDisplayOptions,
             Log.Level[] logLevels,
             int logLevelIndex,
-            string[] uiThemeDisplayOptions,
-            UiThemes[] uiThemes,
-            int uiThemeIndex,
             string[] uiPreviewDeviceDisplayOptions,
             UiPreviewDevice[] uiPreviewDevices,
             int uiPreviewDeviceIndex,
@@ -60,9 +57,6 @@ namespace Poltergeist.Wallet
             LogOverwriteMode = settings.logOverwriteMode;
             LogFolderPath = settings.logFolderPath ?? string.Empty;
 
-            UiThemeDisplayOptions = uiThemeDisplayOptions;
-            UiThemes = uiThemes;
-            UiThemeIndex = uiThemeIndex;
             UiPreviewDeviceDisplayOptions = uiPreviewDeviceDisplayOptions;
             UiPreviewDevices = uiPreviewDevices;
             UiPreviewDeviceIndex = uiPreviewDeviceIndex;
@@ -74,15 +68,12 @@ namespace Poltergeist.Wallet
             PhantasmaNftExplorerUrl = settings.phantasmaNftExplorer;
             PhantasmaPoaUrl = settings.phantasmaPoaUrl;
 
-            FeePriceText = settings.feePrice.ToString();
-            FeeLimitText = settings.feeLimit.ToString();
             BalanceDisplayThresholdText = settings.balanceDisplayThreshold.ToString(CultureInfo.InvariantCulture);
             BalanceDisplayPrecisionText = settings.balanceDisplayPrecision.ToString();
+            FeeOfferMarginPercentText = settings.feeOfferMarginPercent.ToString();
             UiFramerateText = settings.uiFramerate.ToString();
             InitialWindowWidthText = settings.initialWindowWidth.ToString();
             InitialWindowHeightText = settings.initialWindowHeight.ToString();
-            ScriptlessMaxGasText = settings.scriptlessMaxGas.ToString();
-            ScriptlessMaxDataText = settings.scriptlessMaxData.ToString();
 
             DevMode = settings.devMode;
             DevModeNoValidation = settings.devMode_NoValidation;
@@ -118,9 +109,6 @@ namespace Poltergeist.Wallet
         public bool LogOverwriteMode { get; }
         public string LogFolderPath { get; }
 
-        public string[] UiThemeDisplayOptions { get; }
-        public UiThemes[] UiThemes { get; }
-        public int UiThemeIndex { get; }
         public string[] UiPreviewDeviceDisplayOptions { get; }
         public UiPreviewDevice[] UiPreviewDevices { get; }
         public int UiPreviewDeviceIndex { get; }
@@ -131,15 +119,12 @@ namespace Poltergeist.Wallet
         public string PhantasmaNftExplorerUrl { get; }
         public string PhantasmaPoaUrl { get; }
 
-        public string FeePriceText { get; }
-        public string FeeLimitText { get; }
         public string BalanceDisplayThresholdText { get; }
         public string BalanceDisplayPrecisionText { get; }
+        public string FeeOfferMarginPercentText { get; }
         public string UiFramerateText { get; }
         public string InitialWindowWidthText { get; }
         public string InitialWindowHeightText { get; }
-        public string ScriptlessMaxGasText { get; }
-        public string ScriptlessMaxDataText { get; }
 
         public bool DevMode { get; }
         public bool DevModeNoValidation { get; }

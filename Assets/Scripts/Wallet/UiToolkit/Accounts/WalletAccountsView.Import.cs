@@ -13,15 +13,9 @@ namespace Poltergeist.UiToolkit.Accounts
 {
     /// <summary>
     /// Handles wallet import flows (seed/private key) from the main accounts screen.
-    /// Mirrors legacy behavior while using UITK modals.
     /// </summary>
     public sealed partial class WalletAccountsView
     {
-        private void OnImportWallet()
-        {
-            ImportSingleWalletAsync(true, true).Forget(ex => Log.WriteWarning($"{LogPrefix}Import wallet flow failed: {ex}"));
-        }
-
         private async Task<bool> ImportSingleWalletAsync(bool openAfterImport, bool saveAccounts)
         {
             var importPrompt = await ShowModalAsync(
@@ -50,7 +44,9 @@ namespace Poltergeist.UiToolkit.Accounts
 
             if (PhantasmaAPI.IsValidPrivateKey(key) && !key.Contains(' '))
             {
-                var legacy = await AskLegacySeedAsync("private key");
+                // This branch reads the input as a WIF. The two questions shown to the user used to
+                // be the wrong way round between the WIF branch and the HEX branch.
+                var legacy = await AskLegacySeedAsync("WIF");
                 var walletIndex = await ImportWalletAsync(key, -1, 1, null, legacy, saveAccounts);
                 if (walletIndex >= 0)
                 {
@@ -63,13 +59,16 @@ namespace Poltergeist.UiToolkit.Accounts
                 return false;
             }
 
-            if ((key.Length == 64 || (key.Length == 66 && key.ToUpper().StartsWith("0X"))) && !key.Contains(' '))
+            if ((key.Length == 64 || (key.Length == 66 && key.StartsWith("0x", StringComparison.OrdinalIgnoreCase))) && !key.Contains(' '))
             {
                 try
                 {
-                    var priv = Base16.Decode(key);
+                    // The decoder in the SDK removes only a lowercase "0x" at the start. The prefix
+                    // is normalised here, so that text pasted with "0X" is read the same way.
+                    var hex = key.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? key.Substring(2) : key;
+                    var priv = Base16.Decode(hex);
                     var tempKey = new PhantasmaKeys(priv);
-                    var legacy = await AskLegacySeedAsync("WIF");
+                    var legacy = await AskLegacySeedAsync("private key");
                     var walletIndex = await ImportWalletAsync(tempKey.ToWIF(), -1, 1, null, legacy, saveAccounts);
                     if (walletIndex >= 0)
                     {

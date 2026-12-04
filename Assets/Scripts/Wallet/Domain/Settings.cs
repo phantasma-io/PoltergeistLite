@@ -34,12 +34,6 @@ namespace Poltergeist
         Local_Net
     }
 
-    public enum UiThemes
-    {
-        Default,
-        Phantasia
-    }
-
     public enum UiPreviewDevice
     {
         Auto,
@@ -75,9 +69,11 @@ namespace Poltergeist
                 return false;
             }
 
-            Uri uriResult;
-            if (!Uri.TryCreate(url, UriKind.Absolute, out uriResult)
-                && (uriResult.Scheme == Uri.UriSchemeHttp || uriResult.Scheme == Uri.UriSchemeHttps))
+            // This check used to be the wrong way round. It ran only when TryCreate had failed,
+            // where it would have used a null value, so ftp:// and other schemes passed. The wallet
+            // only ever talks to http and https endpoints.
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uriResult)
+                || (uriResult.Scheme != Uri.UriSchemeHttp && uriResult.Scheme != Uri.UriSchemeHttps))
             {
                 return false;
             }
@@ -91,6 +87,37 @@ namespace Poltergeist
 
             return true;
         }
+
+        /// <summary>
+        /// Returns the address of the same JSON-RPC endpoint on its structured route, which is the
+        /// one ending in "v2".
+        /// </summary>
+        /// <remarks>
+        /// The node serves the same JSON-RPC handler on `/rpc` and on `/rpc/v2`, and it chooses the
+        /// form of the answer from the path alone. The whole difference is that suffix.
+        /// On the old path a struct or an array inside a property list arrives as a JSON document
+        /// packed into a string. On the structured path it arrives as a real JSON array or object.
+        /// The wallet reads only the structured form, so the suffix is always added. An address
+        /// that has no structured route then fails openly. The alternative would be to drop the
+        /// whole wallet back to the old form without saying so.
+        /// The setting the user sees and edits stays the plain address. This conversion happens in
+        /// the one place where the API client is built.
+        /// </remarks>
+        public static string ToStructuredRpcUrl(this string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+            {
+                return url;
+            }
+
+            var trimmed = url.TrimEnd('/');
+            if (trimmed.EndsWith("/v2", StringComparison.OrdinalIgnoreCase))
+            {
+                return trimmed;
+            }
+
+            return trimmed + "/v2";
+        }
     }
 
     public class Settings
@@ -103,13 +130,10 @@ namespace Poltergeist
 
         public const string NexusKindTag = "settings.nexus.kind";
         public const string CurrencyTag = "settings.currency";
-        public const string GasPriceTag = "settings.fee.price";
-        public const string GasLimitTag = "settings.fee.limit";
 
         public const string LogLevelTag = "log.level";
         public const string LogOverwriteModeTag = "log.overwrite.mode";
 
-        public const string UiThemeNameTag = "ui.theme.name";
         public const string UiFramerateTag = "ui.framerate";
         public const string UiScaleMultiplierTag = "ui.scale.multiplier";
         public const string UiPreviewDeviceTag = "ui.preview.device";
@@ -132,10 +156,9 @@ namespace Poltergeist
         public const string ShowUnstableToolsTag = "unstable.tools.visible";
         public const string LastShownInformationScreenTag = "last.shown.information.screen";
         public const string UseVmTransactionsTag = "use.vm.transactions";
-        public const string ScriptlessMaxGasTag = "scriptless.max.gas";
-        public const string ScriptlessMaxDataTag = "scriptless.max.data";
         public const string BalanceDisplayThresholdTag = "balance.display.threshold";
         public const string BalanceDisplayPrecisionTag = "balance.display.precision";
+        public const string FeeOfferMarginPercentTag = "fee.offer.margin.percent";
         public const string LogFolderPathTag = "log.folder.path";
 
         public string phantasmaRPCURL;
@@ -144,13 +167,10 @@ namespace Poltergeist
         public string phantasmaPoaUrl;
         public string nexusName;
         public string currency;
-        public BigInteger feePrice;
-        public BigInteger feeLimit;
         public bool settingRequireReconfiguration = false;
         public NexusKind nexusKind;
         public Log.Level logLevel;
         public bool logOverwriteMode;
-        public string uiThemeName;
         public int uiFramerate;
         public float uiScaleMultiplier;
         public UiPreviewDevice uiPreviewDevice;
@@ -167,10 +187,22 @@ namespace Poltergeist
         public bool showUnstableTools;
         public int lastShownInformationScreen;
         public bool useVmTransactions;
-        public BigInteger scriptlessMaxGas;
-        public BigInteger scriptlessMaxData;
         public decimal balanceDisplayThreshold;
         public int balanceDisplayPrecision;
+
+        /// <summary>
+        /// Percentage added to the gas and storage ceilings a transaction offers. Zero offers
+        /// exactly what the fee plan says.
+        /// </summary>
+        /// <remarks>
+        /// This chain has no fee market. A larger offer buys no speed and no priority, because the
+        /// only numbers a sender controls are the two ceilings. It buys one thing: room for the
+        /// wallet's own estimate to be wrong on the low side. The unused part of an offer is not
+        /// charged, so the margin costs nothing on a transaction that works.
+        /// The default is zero on purpose. A hidden pad would cover up defects in the estimate,
+        /// which is why the SDK removed the one it used to add.
+        /// </remarks>
+        public int feeOfferMarginPercent;
         public string logFolderPath;
 
         public override string ToString()
@@ -180,11 +212,8 @@ namespace Poltergeist
                 "Phantasma Explorer: " + this.phantasmaExplorer + "\n" +
                 "Phantasma NFT Explorer: " + this.phantasmaNftExplorer + "\n" +
                 "Phantasma POA URL: " + this.phantasmaPoaUrl + "\n" +
-                "Fee price: " + this.feePrice + "\n" +
-                "Fee limit: " + this.feeLimit + "\n" +
                 "Nexus name: " + this.nexusName + "\n" +
                 "Currency: " + this.currency + "\n" +
-                "UI theme: " + this.uiThemeName + "\n" +
                 "UI framerate: " + this.uiFramerate + "\n" +
                 "UI scale multiplier: " + this.uiScaleMultiplier + "\n" +
                 "UI preview device: " + this.uiPreviewDevice + "\n" +
@@ -199,10 +228,9 @@ namespace Poltergeist
                 "Developer mode (no validation): " + this.devMode_NoValidation + "\n" +
                 "Show unstable tools: " + this.showUnstableTools + "\n" +
                 "Use VM transactions: " + this.useVmTransactions + "\n" +
-                "Scriptless max gas: " + this.scriptlessMaxGas + "\n" +
-                "Scriptless max data: " + this.scriptlessMaxData + "\n" +
                 "Balance min: " + this.balanceDisplayThreshold + "\n" +
                 "Balance precision: " + this.balanceDisplayPrecision + "\n" +
+                "Fee offer margin: " + this.feeOfferMarginPercent + "%\n" +
                 "Log folder: " + (string.IsNullOrWhiteSpace(this.logFolderPath) ? "<default>" : this.logFolderPath);
         }
 
@@ -221,6 +249,15 @@ namespace Poltergeist
         public void Load()
         {
             Log.Write("Settings: Loading...");
+
+            // The fee settings the user could tune by hand are gone, because fees are now priced
+            // from the gas config of the chain. Installations that had them still keep their last
+            // values. The keys are dropped here, so that an export and import, or a future setting
+            // with the same name, cannot bring them back.
+            PlayerPrefs.DeleteKey("settings.fee.price");
+            PlayerPrefs.DeleteKey("settings.fee.limit");
+            PlayerPrefs.DeleteKey("scriptless.max.gas");
+            PlayerPrefs.DeleteKey("scriptless.max.data");
 
             var nexusKind = PlayerPrefs.GetString(NexusKindTag, NexusKind.Main_Net.ToString());
             if (!Enum.TryParse<NexusKind>(nexusKind, true, out this.nexusKind))
@@ -262,19 +299,12 @@ namespace Poltergeist
                 balanceDisplayPrecision = defaultBalancePrecision;
             }
 
-            var defaultGasPrice = 100000;
-            if (!BigInteger.TryParse(PlayerPrefs.GetString(GasPriceTag, defaultGasPrice.ToString()), out feePrice))
+            feeOfferMarginPercent = PlayerPrefs.GetInt(FeeOfferMarginPercentTag, 0);
+            if (feeOfferMarginPercent < 0 || feeOfferMarginPercent > 100)
             {
-                this.feePrice = defaultGasPrice;
+                feeOfferMarginPercent = 0;
             }
 
-            var defaultGasLimit = 21000;
-            if (!BigInteger.TryParse(PlayerPrefs.GetString(GasLimitTag, defaultGasLimit.ToString()), out feeLimit))
-            {
-                this.feeLimit = defaultGasLimit;
-            }
-
-            this.uiThemeName = PlayerPrefs.GetString(UiThemeNameTag, UiThemes.Default.ToString());
             this.uiFramerate = PlayerPrefs.GetInt(UiFramerateTag, -1);
             this.uiScaleMultiplier = PlayerPrefs.GetFloat(UiScaleMultiplierTag, 1f);
             if (this.uiScaleMultiplier <= 0f)
@@ -320,16 +350,6 @@ namespace Poltergeist
 
             this.useVmTransactions = PlayerPrefs.GetInt(UseVmTransactionsTag, 0) != 0;
 
-            var defaultMaxGas = 10000000;
-            if (!BigInteger.TryParse(PlayerPrefs.GetString(ScriptlessMaxGasTag, defaultMaxGas.ToString()), out scriptlessMaxGas))
-            {
-            }
-
-            var defaultMaxData = 1000;
-            if (!BigInteger.TryParse(PlayerPrefs.GetString(ScriptlessMaxDataTag, defaultMaxData.ToString()), out scriptlessMaxData))
-            {
-            }
-
             Log.Write("Settings: Load: " + ToString());
         }
 
@@ -339,21 +359,6 @@ namespace Poltergeist
 
             switch (tag)
             {
-                /*case PhantasmaRPCTag:
-                    switch (nexusKind)
-                    {
-                        case NexusKind.Main_Net:
-                            return "auto";
-
-                        case NexusKind.Local_Net:
-                            return "http://localhost:7077/rpc";
-
-                        default:
-                            return "http://45.76.88.140:7076/rpc";
-                    }
-                    break;
-                    */
-
                 case PhantasmaRPCTag:
                     switch (nexusKind)
                     {
@@ -405,24 +410,8 @@ namespace Poltergeist
                     break;
 
                 case PhantasmaNftExplorerTag:
-                    switch (nexusKind)
-                    {
-                        case NexusKind.Main_Net:
-                            // _return_value = "https://ghostmarket.io/asset/pha";
-                            break;
-
-                        case NexusKind.Test_Net:
-                            // _return_value = "https://testnet.ghostmarket.io/asset/phat";
-                            break;
-
-                        case NexusKind.Local_Net:
-                            // _return_value = "https://dev.ghostmarket.io/asset/pha";
-                            break;
-
-                        default:
-                            // _return_value = "https://ghostmarket.io/asset/pha";
-                            break;
-                    }
+                    // No network has a default NFT explorer any more, because the GhostMarket links
+                    // were retired. An empty value hides the explorer button on each NFT.
                     break;
 
                 case PhantasmaPoaUrlTag:
@@ -471,14 +460,12 @@ namespace Poltergeist
             PlayerPrefs.SetString(PhantasmaExplorerTag, this.phantasmaExplorer);
             PlayerPrefs.SetString(PhantasmaNftExplorerTag, this.phantasmaNftExplorer);
             PlayerPrefs.SetString(PhantasmaPoaUrlTag, this.phantasmaPoaUrl);
-            PlayerPrefs.SetString(GasPriceTag, this.feePrice.ToString());
-            PlayerPrefs.SetString(GasLimitTag, this.feeLimit.ToString());
 
             PlayerPrefs.SetString(NexusNameTag, this.nexusName);
             PlayerPrefs.SetString(CurrencyTag, this.currency);
             PlayerPrefs.SetString(BalanceDisplayThresholdTag, this.balanceDisplayThreshold.ToString(CultureInfo.InvariantCulture));
             PlayerPrefs.SetInt(BalanceDisplayPrecisionTag, this.balanceDisplayPrecision);
-            PlayerPrefs.SetString(UiThemeNameTag, this.uiThemeName);
+            PlayerPrefs.SetInt(FeeOfferMarginPercentTag, this.feeOfferMarginPercent);
             PlayerPrefs.SetInt(UiFramerateTag, this.uiFramerate);
             PlayerPrefs.SetFloat(UiScaleMultiplierTag, this.uiScaleMultiplier);
             PlayerPrefs.SetString(UiPreviewDeviceTag, this.uiPreviewDevice.ToString());
@@ -494,8 +481,6 @@ namespace Poltergeist
             PlayerPrefs.SetInt(ShowUnstableToolsTag, this.showUnstableTools ? 1 : 0);
 
             PlayerPrefs.SetInt(UseVmTransactionsTag, this.useVmTransactions ? 1 : 0);
-            PlayerPrefs.SetString(ScriptlessMaxGasTag, this.scriptlessMaxGas.ToString());
-            PlayerPrefs.SetString(ScriptlessMaxDataTag, this.scriptlessMaxData.ToString());
             PlayerPrefs.Save();
 
             Log.Write("Settings: Save: " + ToString());
@@ -523,7 +508,6 @@ namespace Poltergeist
 
         public void RestoreEndpoints(bool restoreName)
         {
-            //this.phantasmaRPCURL = this.GetDefaultValue(PhantasmaRPCTag);
             this.phantasmaRPCURL = this.GetDefaultValue(PhantasmaRPCTag);
             this.phantasmaExplorer = this.GetDefaultValue(PhantasmaExplorerTag);
             this.phantasmaNftExplorer = this.GetDefaultValue(PhantasmaNftExplorerTag);
@@ -556,6 +540,35 @@ namespace Poltergeist
                 return Application.persistentDataPath;
             }
         }
+        // The vSync value the project ships with. It is saved before the first change, so that the
+        // value -1 can restore it.
+        private static int? defaultVSyncCount;
+
+        /// <summary>
+        /// Applies the frame rate from the settings. A positive number turns vSync off and sets that
+        /// rate. The value -1 restores what the project ships with.
+        /// </summary>
+        /// <remarks>
+        /// It is called at startup and from the settings screen. A saved rate used to do nothing
+        /// until the user typed it in again. Going back to -1 used to take effect only after a
+        /// restart.
+        /// </remarks>
+        public void ApplyUiFramerate()
+        {
+            defaultVSyncCount ??= QualitySettings.vSyncCount;
+
+            if (uiFramerate > 0)
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = uiFramerate;
+            }
+            else
+            {
+                QualitySettings.vSyncCount = defaultVSyncCount.Value;
+                Application.targetFrameRate = -1;
+            }
+        }
+
         public string GetLastVisitedFolder()
         {
             return this.lastVisitedFolder;

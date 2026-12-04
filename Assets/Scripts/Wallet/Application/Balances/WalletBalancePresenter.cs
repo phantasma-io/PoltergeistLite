@@ -30,7 +30,7 @@ namespace Poltergeist.Wallet
         public void Refresh(bool force)
         {
             var accountManager = accountProvider();
-            accountManager?.RefreshBalances(force, accountManager.CurrentPlatform);
+            accountManager?.RefreshBalances(force);
         }
     }
 }

@@ -13,10 +13,10 @@ using PhantasmaPhoenix.Unity.Core.Logging;
 using Poltergeist.UiToolkit.History;
 using Poltergeist.UiToolkit.Settings;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem.UI;
 using PhantasmaPhoenix.Core;
 using PhantasmaPhoenix.Protocol;
 using System.Linq;
-using UnityEngine.SceneManagement;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -64,26 +64,26 @@ namespace Poltergeist.UiToolkit
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Bootstrap()
         {
-            var existing = UnityEngine.Object.FindFirstObjectByType<WalletUiToolkitRoot>();
+            var existing = UnityEngine.Object.FindAnyObjectByType<WalletUiToolkitRoot>();
             if (existing != null)
             {
                 instance = existing;
                 DontDestroyOnLoad(existing.gameObject);
-                Log.Write($"{LogPrefix}Bootstrap skipped, root already exists (id={existing.GetInstanceID()}).");
+                Log.Write($"{LogPrefix}Bootstrap skipped, root already exists (id={existing.GetEntityId()}).");
                 return;
             }
 
             var root = new GameObject("WalletUiToolkitRoot");
             DontDestroyOnLoad(root);
             instance = root.AddComponent<WalletUiToolkitRoot>();
-            Log.Write($"{LogPrefix}Bootstrap complete, root created (UITK forced on, legacy UI will be disabled).");
+            Log.Write($"{LogPrefix}Bootstrap complete, root created.");
         }
 
         private void Awake()
         {
             if (instance != null && instance != this)
             {
-                Log.Write($"{LogPrefix}Duplicate UITK root detected, destroying new instance (id={GetInstanceID()}, existing={instance.GetInstanceID()}).");
+                Log.Write($"{LogPrefix}Duplicate UITK root detected, destroying new instance (id={GetEntityId()}, existing={instance.GetEntityId()}).");
                 Destroy(gameObject);
                 return;
             }
@@ -102,7 +102,6 @@ namespace Poltergeist.UiToolkit
                 EnsureAccountManagerHost();
                 EnsureCacheReady();
                 EnsureEventSystem();
-                DisableLegacyUi("UITK bootstrap");
                 EnsurePanelSettings();
                 EnsureDocument();
                 if (!InitializeViewsSafe())
@@ -143,9 +142,7 @@ namespace Poltergeist.UiToolkit
 
             Log.Write($"{LogPrefix}OnEnable");
             Application.logMessageReceived += OnLogMessageReceived;
-            SceneManager.sceneLoaded += OnSceneLoaded;
             WalletApplicationContext.Instance?.UiSignals?.EnsureSubscribed();
-            TryDisableLegacyUi("UITK root enabled");
         }
 
         private void OnDestroy()
@@ -157,11 +154,11 @@ namespace Poltergeist.UiToolkit
 
             Log.Write($"{LogPrefix}OnDestroy");
             Application.logMessageReceived -= OnLogMessageReceived;
-            SceneManager.sceneLoaded -= OnSceneLoaded;
             previewHelper?.RestorePreviewWindowSize();
             accountsView?.Dispose();
             balancesView?.Dispose();
             tokenView?.Dispose();
+            nftView?.Dispose();
             historyView?.Dispose();
             accountView?.Dispose();
             settingsView?.Dispose();
@@ -180,6 +177,7 @@ namespace Poltergeist.UiToolkit
             accountsView = null;
             balancesView = null;
             tokenView = null;
+            nftView = null;
             historyView = null;
             accountView = null;
             settingsView = null;
@@ -349,13 +347,16 @@ namespace Poltergeist.UiToolkit
             var go = new GameObject("EventSystem_UITK");
             DontDestroyOnLoad(go);
             var es = go.AddComponent<EventSystem>();
-            // Prefer standalone input to avoid Input System dependency surprises; add if missing.
-            if (go.GetComponent<StandaloneInputModule>() == null)
+            // The project runs the Input System alone. StandaloneInputModule reads the old Input class,
+            // and that class throws in this mode. This fallback therefore adds the module that the
+            // EventSystem of the main scene carries. Added from code, it takes the package's default
+            // UI actions.
+            if (go.GetComponent<InputSystemUIInputModule>() == null)
             {
-                go.AddComponent<StandaloneInputModule>();
+                go.AddComponent<InputSystemUIInputModule>();
             }
 
-            Log.Write($"{LogPrefix}EventSystem created for UITK (id={es.GetInstanceID()}).");
+            Log.Write($"{LogPrefix}EventSystem created for UITK (id={es.GetEntityId()}).");
         }
 
         private void InitializeViews()
@@ -396,12 +397,12 @@ namespace Poltergeist.UiToolkit
             Log.Write($"{LogPrefix}WalletLink UI bridge registered for UITK.");
 
             accountsView = new WalletAccountsView(accountsRoot, context, modalHost, ShowBalances, ShowSettings);
-            balancesView = new WalletBalancesView(balancesRoot, context, DisableLegacyUi, ShowBalances, ShowHistory, ShowAccount, ShowSettings, ExitToWallets, ShowToken);
+            balancesView = new WalletBalancesView(balancesRoot, context, ShowBalances, ShowHistory, ShowAccount, ShowSettings, ExitToWallets, ShowToken);
             tokenView = new WalletTokenDashboardView(tokenRoot, context, modalHost, ShowBalances, ShowHistory, ShowAccount, ShowSettings, ExitToWallets, accountsView);
             nftView = new WalletNftDashboardView(nftRoot, context, modalHost, ShowBalances, ShowHistory, ShowAccount, ShowSettings, ExitToWallets, accountsView);
             historyView = new WalletHistoryView(historyRoot, context, ShowBalances, ShowHistory, ShowAccount, ShowSettings, ExitToWallets);
             accountView = new WalletAccountView(accountRoot, context, modalHost, accountsView, ShowBalances, ShowHistory, ShowAccount, ShowSettings, ExitToWallets);
-            settingsView = new WalletSettingsView(settingsRoot, context, modalHost, DisableLegacyUi, ExitToWallets, OpenDebugNftAsync);
+            settingsView = new WalletSettingsView(settingsRoot, context, modalHost, ExitToWallets, OpenDebugNftAsync);
             EnsureUiBridgeRegistered();
 
             root.Add(accountsRoot);
@@ -415,56 +416,6 @@ namespace Poltergeist.UiToolkit
             modalHost.BringToFront(root);
 
             Log.Write($"{LogPrefix}Views initialized (accounts + balances + token + nft + history + account + settings).");
-        }
-
-        private void DisableLegacyUi()
-        {
-            TryDisableLegacyUi("UITK view ready");
-        }
-
-        private void DisableLegacyUi(string reason)
-        {
-            TryDisableLegacyUi(reason);
-        }
-
-        private void TryDisableLegacyUi(string reason)
-        {
-            var legacy = UnityEngine.Object.FindObjectsByType<WalletGUI>(FindObjectsSortMode.None);
-            if (legacy == null || legacy.Length == 0)
-            {
-                Debug.Log($"{LogPrefix}No legacy WalletGUI instances found to disable ({reason}).");
-                return;
-            }
-
-            foreach (var gui in legacy)
-            {
-                var go = gui.gameObject;
-                var accountManager = go.GetComponentInChildren<AccountManager>(true);
-                gui.enabled = false; // disable legacy visuals/logic
-
-                if (accountManager != null)
-                {
-                    if (!accountManager.enabled)
-                    {
-                        accountManager.enabled = true;
-                    }
-
-                    if (!go.activeSelf)
-                    {
-                        go.SetActive(true);
-                    }
-
-                    Log.Write($"{LogPrefix}Disabled WalletGUI component; AccountManager kept active (found in hierarchy). reason={reason}");
-                }
-                else
-                {
-                    // If no AccountManager on this GO, we can safely deactivate it.
-                    go.SetActive(false);
-                    Log.Write($"{LogPrefix}Disabled legacy WalletGUI GameObject (no AccountManager). reason={reason}");
-                }
-            }
-
-            Debug.Log($"{LogPrefix}Legacy UI processed ({legacy.Length} instance(s)); reason: {reason}");
         }
 
         private void OnLogMessageReceived(string condition, string stackTrace, LogType type)
@@ -486,7 +437,7 @@ namespace Poltergeist.UiToolkit
             screenshotHelper?.HandleHotkey();
 #endif
 
-            // Legacy IMGUI polled for pending messages every frame; mirror that cadence but throttle slightly to reduce overhead.
+            // Poll pending messages on a short interval to keep modal traffic responsive without doing work every frame.
             if (Time.unscaledTime < nextMessageCheckTime)
             {
                 return;
@@ -503,7 +454,7 @@ namespace Poltergeist.UiToolkit
                 return;
             }
 
-            // Surface RPC connectivity failures first, matching legacy behavior.
+            // Surface RPC connectivity failures first.
             var accountManager = AccountManager.Instance;
             var settings = accountManager?.Settings;
 
@@ -519,9 +470,19 @@ namespace Poltergeist.UiToolkit
                 if (settings != null && settings.settingRequireReconfiguration && !settingsForcedDueToRpcFailure)
                 {
                     settingsForcedDueToRpcFailure = true;
-                    Log.Write($"{LogPrefix}Forcing settings view due to RPC configuration failure.");
+                    // Without a token list the wallet cannot be used, whatever the cause, so the
+                    // Settings screen is still the right place to send the user.
+                    // A node that answered, and whose answer was not understood, must not be
+                    // described as unreachable. Otherwise the user spends the next hour rewriting an
+                    // address that was right all along.
+                    var unreadable = accountManager.TokensInitFailure == TokensInitFailureKind.UnreadableResponse;
+                    Log.Write($"{LogPrefix}Forcing settings view: {(unreadable ? "RPC response could not be read" : "RPC endpoint unreachable")}.");
                     ShowSettings();
-                    await WalletUiModalHelper.ShowErrorAsync(modalHost, "Connection failed", "Cannot reach the configured RPC endpoint. Please review your settings.");
+                    await WalletUiModalHelper.ShowErrorAsync(modalHost,
+                        unreadable ? "Unsupported node" : "Connection failed",
+                        unreadable
+                            ? "The RPC endpoint replied, but this wallet could not read the answer.\nThe node is likely newer than this build - update the wallet, or pick another network."
+                            : "Cannot reach the configured RPC endpoint. Please review your settings.");
                     return;
                 }
 
@@ -533,9 +494,9 @@ namespace Poltergeist.UiToolkit
                     return;
                 }
 
-                if (accountManager.ReportAllRpcsUnavailabe)
+                if (accountManager.ReportAllRpcsUnavailable)
                 {
-                    accountManager.ReportAllRpcsUnavailabe = false;
+                    accountManager.ReportAllRpcsUnavailable = false;
                     Log.Write($"{LogPrefix}Showing all RPCs unavailable warning.");
                     await WalletUiModalHelper.ShowErrorAsync(modalHost, "Warning", "All Phantasma RPC servers are unavailable.\nPlease check your network connection.");
                     return;
@@ -596,91 +557,39 @@ namespace Poltergeist.UiToolkit
             }
         }
 
+        // Shows exactly one screen and hides the other six. Each screen used to carry its own copy
+        // of this choice, and the copies came to differ, the same way the list of screens to dispose
+        // did. The NFT screen was missing from one of them.
+        private void SwitchTo(VisualElement activeRoot)
+        {
+            foreach (var screenRoot in new[] { accountsRoot, balancesRoot, tokenRoot, nftRoot, historyRoot, accountRoot, settingsRoot })
+            {
+                if (screenRoot != null)
+                {
+                    screenRoot.style.display = screenRoot == activeRoot ? DisplayStyle.Flex : DisplayStyle.None;
+                }
+            }
+        }
+
         private void ShowAccounts()
         {
             WalletUiBridge.Unregister(uiBridge);
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.Flex;
-            }
+            SwitchTo(accountsRoot);
             accountsView?.ClearStatus();
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
-            Log.Write($"{LogPrefix}ShowAccounts done. accountsVisible={accountsRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowAccounts done.");
         }
 
         private void ShowBalances()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.Flex;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
+            SwitchTo(balancesRoot);
             Log.Write($"{LogPrefix}ShowBalances invoked; refreshing balances view.");
             balancesView?.MarkAsActive();
             balancesView?.OnAccountsReady();
             balancesView?.ForceRefresh();
             accountView?.OnAccountsReady();
             settingsView?.OnAccountsReady();
-            Log.Write($"{LogPrefix}ShowBalances done. balancesVisible={balancesRoot?.style.display} accountsVisible={accountsRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowBalances done.");
         }
 
         private void ShowToken(string symbol)
@@ -694,41 +603,7 @@ namespace Poltergeist.UiToolkit
 
             EnsureUiBridgeRegistered();
             var isFungible = IsFungibleSymbol(symbol);
-
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = isFungible ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = isFungible ? DisplayStyle.None : DisplayStyle.Flex;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
+            SwitchTo(isFungible ? tokenRoot : nftRoot);
 
             if (isFungible)
             {
@@ -743,50 +618,16 @@ namespace Poltergeist.UiToolkit
                 nftView?.OnAccountsReady();
             }
 
-            Log.Write($"{LogPrefix}ShowToken done. symbol={symbol} fungible={isFungible} tokenVisible={tokenRoot?.style.display} nftVisible={nftRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowToken done. symbol={symbol} fungible={isFungible}");
         }
 
         private void ShowNftDashboard()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.Flex;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
+            SwitchTo(nftRoot);
             nftView?.MarkAsActive();
             nftView?.OnAccountsReady();
-            Log.Write($"{LogPrefix}ShowNftDashboard done. nftVisible={nftRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowNftDashboard done.");
         }
 
         private bool IsFungibleSymbol(string symbol)
@@ -847,136 +688,31 @@ namespace Poltergeist.UiToolkit
         private void ShowHistory()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.Flex;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
+            SwitchTo(historyRoot);
             historyView?.MarkAsActive();
             historyView?.ForceRefresh();
             historyView?.OnAccountsReady();
             accountView?.OnAccountsReady();
             settingsView?.OnAccountsReady();
-            Log.Write($"{LogPrefix}ShowHistory done. historyVisible={historyRoot?.style.display} balancesVisible={balancesRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowHistory done.");
         }
 
         private void ShowAccount()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.Flex;
-            }
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.None;
-            }
-
+            SwitchTo(accountRoot);
             accountView?.OnAccountsReady();
             accountView?.MarkAsActive();
-            Log.Write($"{LogPrefix}ShowAccount done. accountVisible={accountRoot?.style.display}");
+            Log.Write($"{LogPrefix}ShowAccount done.");
         }
 
         private void ShowSettings()
         {
             EnsureUiBridgeRegistered();
-            if (accountsRoot != null)
-            {
-                accountsRoot.style.display = DisplayStyle.None;
-            }
-
-            if (balancesRoot != null)
-            {
-                balancesRoot.style.display = DisplayStyle.None;
-            }
-
-            if (historyRoot != null)
-            {
-                historyRoot.style.display = DisplayStyle.None;
-            }
-
-            if (tokenRoot != null)
-            {
-                tokenRoot.style.display = DisplayStyle.None;
-            }
-
-            if (nftRoot != null)
-            {
-                nftRoot.style.display = DisplayStyle.None;
-            }
-
-            if (accountRoot != null)
-            {
-                accountRoot.style.display = DisplayStyle.None;
-            }
-
-            if (settingsRoot != null)
-            {
-                settingsRoot.style.display = DisplayStyle.Flex;
-            }
-
+            SwitchTo(settingsRoot);
             settingsView?.OnAccountsReady();
             settingsView?.MarkAsActive();
-            Log.Write($"{LogPrefix}ShowSettings done. settingsVisible={settingsRoot?.style.display}");
-        }
-
-        private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
-        {
-            TryDisableLegacyUi($"Scene loaded ({scene.name}, {mode})");
+            Log.Write($"{LogPrefix}ShowSettings done.");
         }
 
         private static bool ShouldForceSettings(AccountManager accountManager)
@@ -993,7 +729,7 @@ namespace Poltergeist.UiToolkit
         private void ExitToWallets()
         {
             var am = AccountManager.Instance;
-            am?.UnselectAcount();
+            am?.UnselectAccount();
             WalletApplicationContext.Instance.ViewState.ResetSnapshots();
             ShowAccounts();
         }

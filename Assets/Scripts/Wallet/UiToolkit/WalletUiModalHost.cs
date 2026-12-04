@@ -81,7 +81,8 @@ namespace Poltergeist.UiToolkit
             PromptResult successResult = PromptResult.Success,
             PromptResult cancelResult = PromptResult.Failure,
             Action onBeforeShow = null,
-            Action onAfterHide = null)
+            Action onAfterHide = null,
+            bool enterConfirms = true)
         {
             onBeforeShow?.Invoke();
             promptActive = true;
@@ -101,7 +102,8 @@ namespace Poltergeist.UiToolkit
                     showSecondary,
                     initialValue ?? string.Empty,
                     successResult,
-                    cancelResult);
+                    cancelResult,
+                    enterConfirms);
             }
             finally
             {
@@ -120,7 +122,7 @@ namespace Poltergeist.UiToolkit
                 return;
             }
 
-            promptController.CancelActivePrompt(PromptResult.Failure);
+            promptController.CancelActivePrompt();
             onBeforeShow?.Invoke();
             panelContainer.Clear();
             panelContainer.Add(panel);
@@ -154,7 +156,7 @@ namespace Poltergeist.UiToolkit
 
         public void HideAll()
         {
-            promptController.CancelActivePrompt(PromptResult.Failure);
+            promptController.CancelActivePrompt();
             HidePanel();
         }
 

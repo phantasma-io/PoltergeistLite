@@ -53,6 +53,15 @@ namespace Poltergeist.Wallet
                 return PromptResult.Success;
             }
 
+            // The master password is remembered for the Master Password mode alone. The mode can
+            // change while the wallet runs, and the password remembered before must not sign
+            // anything after that. It is forgotten here, before any password is tried, whichever
+            // screen changed the mode.
+            if (accountManager.Settings.passwordMode != PasswordMode.Master_Password)
+            {
+                ClearCachedMasterPassword();
+            }
+
             while (true)
             {
                 if (accountManager.Settings.passwordMode == PasswordMode.Master_Password &&
@@ -95,7 +104,7 @@ namespace Poltergeist.Wallet
 
         public async void RequestPassword(string description, PlatformKind platform, bool forcePasswordPrompt, bool allowMasterPasswordPrompt, IWalletAuthUi ui, Action<PromptResult> callback, bool ignoreStoredPassword = false)
         {
-            // Legacy callback shim: kept to avoid touching legacy callers while the UI migrates to async.
+            // Callback shim for flows that still expose completion through callbacks.
             PromptResult result;
             try
             {
@@ -119,8 +128,8 @@ namespace Poltergeist.Wallet
 
             try
             {
-                AccountManager.GetPasswordHashBySalt(password, accountManager.CurrentAccount.passwordIterations, accountManager.CurrentAccount.salt, out string passwordHash);
-                var wif = AccountManager.DecryptString(accountManager.CurrentAccount.WIF, passwordHash, accountManager.CurrentAccount.iv);
+                WalletCrypto.GetPasswordHashBySalt(password, accountManager.CurrentAccount.passwordIterations, accountManager.CurrentAccount.salt, out string passwordHash);
+                var wif = WalletCrypto.DecryptString(accountManager.CurrentAccount.WIF, passwordHash, accountManager.CurrentAccount.iv);
 
                 if (PhantasmaKeys.FromWIF(wif).Address.ToString() == accountManager.CurrentAccount.phaAddress)
                 {

@@ -3,7 +3,7 @@ using Poltergeist;
 namespace Poltergeist.Wallet
 {
     /// <summary>
-    /// Aggregates UI-agnostic runtime state used by both legacy and modern UI layers.
+    /// Aggregates UI-agnostic runtime state used by wallet UI layers and services.
     /// </summary>
     public sealed class WalletApplicationContext
     {
@@ -13,9 +13,7 @@ namespace Poltergeist.Wallet
 
         private WalletApplicationContext()
         {
-            Navigation = new WalletNavigation();
             Messages = new WalletMessageQueue();
-            Modals = new WalletModalContext();
             Data = new WalletDataProvider(() => AccountManager.Instance);
             AccountHintsService = new WalletAccountHintsService(() => AccountManager.Instance);
             ViewState = new WalletViewState();
@@ -29,7 +27,7 @@ namespace Poltergeist.Wallet
             NftViewBuilder = new WalletNftViewBuilder();
             NftViewState = new WalletNftViewState();
             NftViewPresenter = new WalletNftPresenter(NftViewBuilder, NftViewState, NftSource, () => AccountManager.Instance);
-            NftTransactions = new WalletNftTransactionBuilder(() => AccountManager.Instance);
+            NftTransactions = new WalletNftTransactionBuilder();
             UiSignals = new WalletUiSignals(() => AccountManager.Instance);
             BalanceViewState = new WalletBalanceViewState();
             BalanceViewBuilder = new WalletBalanceViewBuilder();
@@ -38,12 +36,11 @@ namespace Poltergeist.Wallet
             HistoryViewBuilder = new WalletHistoryViewBuilder();
             HistoryPresenter = new WalletHistoryPresenter(HistoryViewBuilder, HistoryViewState, Data, () => AccountManager.Instance);
             FeeRequirement = new WalletFeeRequirement(() => AccountManager.Instance);
-            FeeService = new WalletFeeService(() => AccountManager.Instance);
             TransferService = new WalletTransferService(() => AccountManager.Instance, FeeRequirement);
-            StakeService = new WalletStakeService(() => AccountManager.Instance);
+            StakeService = new WalletStakeService(() => AccountManager.Instance, FeeRequirement);
             BurnService = new WalletBurnService(() => AccountManager.Instance, NftTransactions, FeeRequirement);
             NftTransferService = new WalletNftTransferService(() => AccountManager.Instance, NftTransactions, FeeRequirement);
-            AccountAdminService = new WalletAccountAdminService(() => AccountManager.Instance);
+            AccountAdminService = new WalletAccountAdminService(() => AccountManager.Instance, FeeRequirement);
             AmountValidator = new WalletAmountValidator(() => AccountManager.Instance);
             AuthService = new WalletAuthService(() => AccountManager.Instance);
             SettingsService = new WalletSettingsService(() => AccountManager.Instance);
@@ -58,11 +55,7 @@ namespace Poltergeist.Wallet
             }
         }
 
-        public WalletNavigation Navigation { get; }
-
         public WalletMessageQueue Messages { get; }
-
-        public WalletModalContext Modals { get; }
 
         public WalletDataProvider Data { get; }
 
@@ -96,7 +89,6 @@ namespace Poltergeist.Wallet
 
         public WalletHistoryPresenter HistoryPresenter { get; }
 
-        public WalletFeeService FeeService { get; }
 
         public WalletTransferService TransferService { get; }
 

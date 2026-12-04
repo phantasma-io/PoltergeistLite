@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text;
 using UnityEngine;
 using UnityEngine.UIElements;
@@ -19,7 +20,7 @@ namespace Poltergeist.UiToolkit
 
     /// <summary>
     /// Shared UI building blocks for the UITK wallet screens.
-    /// Keeps styling consistent with the legacy IMGUI look while we migrate.
+    /// Shared styling and helpers for runtime UI Toolkit screens.
     /// </summary>
     internal static class WalletUiCommon
     {
@@ -36,7 +37,10 @@ namespace Poltergeist.UiToolkit
             public int Version;
         }
 
-        private static readonly Dictionary<Label, StatusLabelState> StatusStates = new Dictionary<Label, StatusLabelState>();
+        // A weak table on purpose. A status label lives as long as its screen. An ordinary
+        // dictionary kept every label that ever went through UpdateStatusLabel alive, together with
+        // the work scheduled for it.
+        private static readonly ConditionalWeakTable<Label, StatusLabelState> StatusStates = new ConditionalWeakTable<Label, StatusLabelState>();
         internal static Texture2D CopyIcon => copyIcon ??= Resources.Load<Texture2D>("Common/Icons/copy");
 
         internal static HeaderElements BuildHeader(VisualElement rightContent = null)
@@ -61,12 +65,7 @@ namespace Poltergeist.UiToolkit
                     paddingBottom = 8,
                     flexDirection = FlexDirection.Column,
                     justifyContent = Justify.Center,
-                    position = Position.Relative,
-                    backgroundImage = new StyleBackground(),
-                    borderTopColor = WalletUiTheme.HeaderBorder,
-                    borderBottomColor = WalletUiTheme.HeaderBorder,
-                    borderLeftColor = WalletUiTheme.HeaderBorder,
-                    borderRightColor = WalletUiTheme.HeaderBorder
+                    position = Position.Relative
                 }
             };
             ApplyDefaultFont(header);
@@ -405,7 +404,7 @@ namespace Poltergeist.UiToolkit
                 originalParent.Insert(safeIndex, child);
             }
 
-            void ApplyLayout(float width)
+            void ApplyLayout()
             {
                 var compact = IsCompactWidth(headerRoot, compactThreshold);
                 if (compact)
@@ -439,8 +438,8 @@ namespace Poltergeist.UiToolkit
                 }
             }
 
-            headerRoot.RegisterCallback<GeometryChangedEvent>(evt => ApplyLayout(evt.newRect.width));
-            ApplyLayout(headerRoot.resolvedStyle.width);
+            headerRoot.RegisterCallback<GeometryChangedEvent>(_ => ApplyLayout());
+            ApplyLayout();
         }
 
         // Shared status strip builder to keep status messages visually consistent across screens.
@@ -478,13 +477,7 @@ namespace Poltergeist.UiToolkit
 
         private static StatusLabelState GetStatusState(Label label)
         {
-            if (!StatusStates.TryGetValue(label, out var state))
-            {
-                state = new StatusLabelState();
-                StatusStates[label] = state;
-            }
-
-            return state;
+            return StatusStates.GetOrCreateValue(label);
         }
 
         private static void CancelScheduledClear(StatusLabelState state)
@@ -752,6 +745,7 @@ namespace Poltergeist.UiToolkit
                 }
             };
             ApplyDefaultFont(bar);
+            var footerButtons = new Button[entries.Length];
             void ApplyFooterLayout(VisualElement target)
             {
                 const float CompactFooterThreshold = 980f;
@@ -762,9 +756,17 @@ namespace Poltergeist.UiToolkit
                 target.style.marginTop = 14f * scale;
                 target.style.marginBottom = 6f * scale;
                 target.style.minHeight = Mathf.RoundToInt(72f * scale);
+
+                // A narrow footer gives its buttons a smaller font and less side padding, so a
+                // label such as "Balances" fits its button on a tablet.
+                foreach (var footerButton in footerButtons)
+                {
+                    footerButton.style.fontSize = compact ? 18 : 22;
+                    footerButton.style.paddingLeft = compact ? 8 : 20;
+                    footerButton.style.paddingRight = compact ? 8 : 20;
+                }
             }
 
-            buttons = new Button[entries.Length];
             for (var i = 0; i < entries.Length; i++)
             {
                 var (text, onClick) = entries[i];
@@ -776,10 +778,14 @@ namespace Poltergeist.UiToolkit
                 btn.style.marginLeft = 0;
                 btn.style.marginRight = 8;
                 btn.style.marginBottom = 8;
-                buttons[i] = btn;
+                // A label stays on one line. A word broken inside, with its last letter on the
+                // next line, reads badly.
+                btn.style.whiteSpace = WhiteSpace.NoWrap;
+                footerButtons[i] = btn;
             }
 
-            var buttonRow = CreateButtonRow(0f, buttons);
+            buttons = footerButtons;
+            var buttonRow = CreateButtonRow(0f, footerButtons);
             buttonRow.style.marginTop = 0;
             buttonRow.style.marginBottom = 0;
             buttonRow.style.paddingLeft = 0;
@@ -1053,6 +1059,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             btn.style.unityTextAlign = TextAnchor.MiddleCenter;
             MakeButtonNonNavigable(btn);
+            AttachClickDiagnostics(btn, text);
             btn.clicked += () => onClick?.Invoke();
             return btn;
         }
@@ -1090,6 +1097,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             btn.style.unityTextAlign = TextAnchor.MiddleCenter;
             MakeButtonNonNavigable(btn);
+            AttachClickDiagnostics(btn, text);
             btn.clicked += () => onClick?.Invoke();
             return btn;
         }
@@ -1127,6 +1135,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             btn.style.unityTextAlign = TextAnchor.MiddleCenter;
             MakeButtonNonNavigable(btn);
+            AttachClickDiagnostics(btn, text);
             btn.clicked += () => onClick?.Invoke();
             return btn;
         }
@@ -1181,6 +1190,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             btn.style.unityTextAlign = TextAnchor.MiddleCenter;
             MakeButtonNonNavigable(btn);
+            AttachClickDiagnostics(btn, text);
             btn.clicked += () => onClick?.Invoke();
             return btn;
         }
@@ -1222,6 +1232,7 @@ namespace Poltergeist.UiToolkit
             ApplyDefaultFont(btn);
             MakeButtonNonNavigable(btn);
             btn.tooltip = tooltip ?? string.Empty;
+            AttachClickDiagnostics(btn, tooltip ?? "icon");
             btn.clicked += () => onClick?.Invoke();
 
             if (icon == null)
@@ -1425,6 +1436,117 @@ namespace Poltergeist.UiToolkit
             }, TrickleDown.TrickleDown);
 
             return scroll;
+        }
+
+        // Height of the fades at the edges of a scrolled dialog text. About three lines of text.
+        private const float TextScrollFadeHeight = 48f;
+
+        /// <summary>
+        /// Returns a ScrollView that holds the long text of a dialog. It is as tall as the text
+        /// until the dialog reaches its height cap. Then it scrolls by touch and by the mouse
+        /// wheel, like the wallet list on the main screen, and it draws no scrollbar. A fade at
+        /// the top or the bottom edge shows that more text lies in that direction.
+        /// The text must be a WalletUiFullHeightLabel. A plain label is cut to the height of the
+        /// ScrollView, and then nothing scrolls.
+        /// </summary>
+        internal static ScrollView CreateTextScrollView(WalletUiFullHeightLabel text)
+        {
+            var scroll = CreateScrollView();
+            // CreateScrollView is written for a list that fills a screen of its own: it starts at
+            // a base size of zero and grows into the space it is given. A dialog is only as tall
+            // as its content, so this body starts at its natural height instead, and shrinks only
+            // when the dialog reaches its height cap.
+            scroll.style.flexGrow = 0;
+            scroll.style.flexBasis = StyleKeyword.Auto;
+            scroll.style.flexShrink = 1;
+            scroll.Add(text);
+
+            // With no scrollbar, a fade over the edge where the text goes on is the sign that the
+            // text scrolls. A fade is shown only when text is hidden past its edge. A text that
+            // fits shows no fade, and the bottom fade disappears at the end of the text.
+            var topFade = CreateTextScrollFade(WalletUiTheme.GetPanelTopFadeTexture());
+            topFade.style.top = 0;
+            var bottomFade = CreateTextScrollFade(WalletUiTheme.GetPanelBottomFadeTexture());
+            bottomFade.style.bottom = 0;
+            // hierarchy.Add puts the fades over the viewport. ScrollView.Add would put them into
+            // the content, and they would scroll away with the text.
+            scroll.hierarchy.Add(topFade);
+            scroll.hierarchy.Add(bottomFade);
+
+            void UpdateFades()
+            {
+                var hiddenHeight = scroll.contentContainer.layout.height - scroll.contentViewport.layout.height;
+                var offset = scroll.scrollOffset.y;
+                // Half a pixel keeps a rounding remainder from showing a fade.
+                topFade.style.display = offset > 0.5f ? DisplayStyle.Flex : DisplayStyle.None;
+                bottomFade.style.display = hiddenHeight - offset > 0.5f ? DisplayStyle.Flex : DisplayStyle.None;
+            }
+
+            scroll.verticalScroller.valueChanged += _ => UpdateFades();
+            scroll.contentViewport.RegisterCallback<GeometryChangedEvent>(_ => UpdateFades());
+            scroll.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => UpdateFades());
+            return scroll;
+        }
+
+        private static VisualElement CreateTextScrollFade(Texture2D texture)
+        {
+            return new VisualElement
+            {
+                // The fade only covers the text. Touches and the wheel go through it to the text.
+                pickingMode = PickingMode.Ignore,
+                style =
+                {
+                    position = Position.Absolute,
+                    left = 0,
+                    right = 0,
+                    height = TextScrollFadeHeight,
+                    backgroundImage = new StyleBackground(texture),
+                    display = DisplayStyle.None
+                }
+            };
+        }
+
+        /// <summary>
+        /// TEMPORARY diagnostic for the lost click. Sometimes the user clicks and the wallet never
+        /// acts on it. Remove this once the cause is known.
+        /// </summary>
+        /// <remarks>
+        /// Writes a log line for each of the three stages a UI Toolkit button click goes through.
+        /// The next lost click then says where it died, and nobody has to guess.
+        /// No line at all means the event never reached the panel, so it was lost below UI Toolkit.
+        /// A "down" line without an "up" line means the pointer capture was lost during the click.
+        /// A "down" and an "up" without a "click" mean that Clickable rejected it, because the
+        /// pointer left the element or the element moved away from under it.
+        /// Every line also carries the length of the frame it happened on. The theory still open is
+        /// that a click which starts and ends inside one long frame is never sampled. The UI
+        /// framerate setting accepts values down to 1, and a frame then lasts a whole second. The
+        /// log alone can now settle that theory. A manual trial cannot, because the fault only
+        /// shows up now and then.
+        /// The lines are written only in developer mode. The check runs for each event, not when
+        /// the handler is registered, so turning developer mode on takes effect without rebuilding
+        /// the screen.
+        /// </remarks>
+        private static void AttachClickDiagnostics(Button btn, string label)
+        {
+            if (btn == null)
+            {
+                return;
+            }
+
+            btn.RegisterCallback<PointerDownEvent>(_ => LogClickStage("down", label));
+            btn.RegisterCallback<PointerUpEvent>(_ => LogClickStage("up", label));
+            btn.clicked += () => LogClickStage("click", label);
+        }
+
+        private static void LogClickStage(string stage, string label)
+        {
+            if (AccountManager.Instance?.Settings?.devMode != true)
+            {
+                return;
+            }
+
+            Log.Write($"[ClickDiag] {stage} button='{label}' frame={Time.frameCount} " +
+                      $"frameMs={Time.unscaledDeltaTime * 1000f:F0} t={Time.realtimeSinceStartup:F3}");
         }
 
         private static void MakeButtonNonNavigable(Button btn)
@@ -1729,23 +1851,6 @@ namespace Poltergeist.UiToolkit
             return false;
         }
 
-        internal static string AbbreviateMiddle(string value, int head = 4, int tail = 4)
-        {
-            if (string.IsNullOrEmpty(value))
-            {
-                return string.Empty;
-            }
-
-            if (value.Length <= head + tail + 3)
-            {
-                return value;
-            }
-
-            var prefix = value.Substring(0, head);
-            var suffix = value.Substring(value.Length - tail, tail);
-            return $"{prefix}...{suffix}";
-        }
-
         internal static string AbbreviateEnd(string value, int maxLength)
         {
             if (string.IsNullOrEmpty(value))
@@ -1780,6 +1885,8 @@ namespace Poltergeist.UiToolkit
                     backgroundColor = WalletUiTheme.Overlay,
                     justifyContent = Justify.Center,
                     alignItems = Align.Center,
+                    paddingLeft = 16,
+                    paddingRight = 16,
                     display = DisplayStyle.None
                 }
             };
@@ -1790,6 +1897,9 @@ namespace Poltergeist.UiToolkit
 
         internal static VisualElement CreateModalPanel(float width = 720f, float maxWidth = 900f)
         {
+            // The border, the corner radius and the background all come from ApplyCardStyle below.
+            // The style block used to set them here as well, and every one of those values was
+            // overwritten a moment later.
             var panel = new VisualElement
             {
                 style =
@@ -1800,18 +1910,6 @@ namespace Poltergeist.UiToolkit
                     paddingRight = 22,
                     paddingTop = 18,
                     paddingBottom = 18,
-                    borderTopLeftRadius = WalletUiTheme.RadiusLarge,
-                    borderTopRightRadius = WalletUiTheme.RadiusLarge,
-                    borderBottomLeftRadius = WalletUiTheme.RadiusLarge,
-                    borderBottomRightRadius = WalletUiTheme.RadiusLarge,
-                    borderLeftWidth = 1,
-                    borderRightWidth = 1,
-                    borderTopWidth = 1,
-                    borderBottomWidth = 1,
-                    borderLeftColor = WalletUiTheme.CardBorder,
-                    borderRightColor = WalletUiTheme.CardBorder,
-                    borderTopColor = WalletUiTheme.HighlightEdge,
-                    borderBottomColor = WalletUiTheme.CardBorder,
                     flexDirection = FlexDirection.Column,
                     alignItems = Align.Stretch
                 }

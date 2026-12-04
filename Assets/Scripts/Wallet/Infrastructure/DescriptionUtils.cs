@@ -17,11 +17,14 @@ using System.Threading.Tasks;
 using UnityEngine;
 using PhantasmaPhoenix.Unity.Core;
 using Poltergeist.Wallet;
+using VmValue = PhantasmaPhoenix.Protocol.VmValue;
 
 namespace Poltergeist
 {
 
-    public class DescriptionUtils : MonoBehaviour
+    // This class is static on purpose. Every member of it is static, and nobody ever attached it
+    // to a GameObject. It used to inherit MonoBehaviour, so it could be added to a scene by mistake.
+    public static class DescriptionUtils
     {
         private static bool CheckIfCallShouldBeIgnored(DisasmMethodCall call)
         {
@@ -145,10 +148,17 @@ namespace Poltergeist
             return tokenId.Substring(0, 5) + "..." + tokenId.Substring(tokenId.Length - 5);
         }
 
+        private static string ShortenAddress(string address)
+        {
+            // Full address on desktop where there is room; shorten only on small mobile screens.
+            if (!Application.isMobilePlatform || String.IsNullOrEmpty(address) || address.Length <= 15)
+                return address;
+
+            return address.Substring(0, 6) + "..." + address.Substring(address.Length - 6);
+        }
+
         public static async Task<(string Description, string Error)> GetDescriptionAsync(byte[] script, bool devMode, CancellationToken cancellationToken = default)
         {
-            Debug.Log("disam methods: " + string.Join(", ", methodTable.Keys));
-
             if (knownContracts == null)
             {
                 // Collecting known contract names
@@ -266,7 +276,7 @@ namespace Poltergeist
                             var gasPrice = GetNumberArg(entry, 2);
                             var gasLimit = GetNumberArg(entry, 3);
 
-                            sb.AppendLine($"\u2605 AllowGas price: {gasPrice} limit: {gasLimit} from {from} to {to}.");
+                            sb.AppendLine($"\u2605 AllowGas price: {gasPrice} limit: {gasLimit} from {ShortenAddress(from)} to {ShortenAddress(to)}.");
 
                             break;
                         }
@@ -283,7 +293,7 @@ namespace Poltergeist
                                 address = GetStringArg(entry, 0);
                             }
 
-                            sb.AppendLine($"\u2605 SpendGas address {address}.");
+                            sb.AppendLine($"\u2605 SpendGas address {ShortenAddress(address)}.");
 
                             break;
                         }
@@ -350,7 +360,7 @@ namespace Poltergeist
 
                             var total = WalletAmountFormatter.Format(amount, token.Decimals);
 
-                            sb.AppendLine($"\u2605 Transfer {total} {symbol} from {src} to {dst}.");
+                            sb.AppendLine($"\u2605 Transfer {total} {symbol} from {ShortenAddress(src)} to {ShortenAddress(dst)}.");
                             break;
                         }
                     case "market.BuyToken":
@@ -690,31 +700,98 @@ namespace Poltergeist
         // TODO move to SDK, also we have 1 copy of this method in RPC
         private static string VmDynamicVariableToString(VmDynamicVariable v)
         {
+            // The NFT screen shows a VM value through the same formatter, so a value reads the same
+            // in the signing window and on that screen.
+            return WalletTextFormatter.DescribeVmValue(ToVmValue(v));
+        }
+
+        /// <summary>
+        /// Returns the value as text for a single value, as items for an array and as fields for a
+        /// struct. A value of a type this method does not know becomes a text that names the type.
+        /// </summary>
+        private static VmValue ToVmValue(VmDynamicVariable v)
+        {
             switch (v.type)
             {
                 case VmType.String:
-                    return v.GetString();
+                    return VmValue.FromText(v.GetString());
                 case VmType.Int8:
-                    return v.GetInt8().ToString();
+                    return VmValue.FromText(v.GetInt8().ToString());
                 case VmType.Int16:
-                    return v.GetUInt16().ToString();
+                    return VmValue.FromText(v.GetUInt16().ToString());
                 case VmType.Int32:
-                    return v.GetUInt32().ToString();
+                    return VmValue.FromText(v.GetUInt32().ToString());
                 case VmType.Int64:
-                    return v.GetUInt64().ToString();
+                    return VmValue.FromText(v.GetUInt64().ToString());
                 case VmType.Int256:
-                    return v.GetUInt256().ToString();
+                    return VmValue.FromText(v.GetUInt256().ToString());
                 case VmType.Bytes:
-                    return v.GetBytes().ToHex();
+                    return VmValue.FromText(v.GetBytes().ToHex());
                 case VmType.Bytes16:
-                    return v.data == null ? "" : ((Bytes16)v.data).bytes.ToHex();
+                    return VmValue.FromText(v.data == null ? "" : ((Bytes16)v.data).bytes.ToHex());
                 case VmType.Bytes32:
-                    return v.data == null ? "" : ((Bytes32)v.data).bytes.ToHex();
+                    return VmValue.FromText(v.data == null ? "" : ((Bytes32)v.data).bytes.ToHex());
                 case VmType.Bytes64:
-                    return v.data == null ? "" : ((Bytes64)v.data).bytes.ToHex();
+                    return VmValue.FromText(v.data == null ? "" : ((Bytes64)v.data).bytes.ToHex());
+                case VmType.Dynamic when v.data is VmDynamicVariable inner:
+                    // A Dynamic value holds another value of that value's own type. The SDK reads it as
+                    // a Dynamic around that value, as the chain stores it, so the value inside is shown.
+                    return ToVmValue(inner);
+                case VmType.Struct when v.data is VmDynamicStruct structure:
+                    return StructToVmValue(structure);
+                case VmType.Array_Struct when v.data is VmStructArray structArray:
+                    return VmValue.FromItems((structArray.structs ?? Array.Empty<VmDynamicStruct>()).Select(StructToVmValue).ToArray());
+                case VmType.Array_Dynamic when v.data is VmDynamicVariable[] items:
+                    // Each item of an Array_Dynamic carries its own type.
+                    return VmValue.FromItems(items.Select(ToVmValue).ToArray());
                 default:
-                    return $"(unsupported VmDynamicVariable type {v.type})";
+                    // Every other array holds plain values of its item type, for example a string[]
+                    // for an Array_String. Each element is read as a value of that type.
+                    if ((v.type & VmType.Array) == VmType.Array && v.data is Array elements)
+                    {
+                        var itemType = v.type & ~VmType.Array;
+                        return VmValue.FromItems(elements.Cast<object>()
+                            .Select(element => ToVmValue(new VmDynamicVariable { type = itemType, data = element }))
+                            .ToArray());
+                    }
+
+                    return VmValue.FromText($"(unsupported VmDynamicVariable type {v.type})");
             }
+        }
+
+        private static VmValue StructToVmValue(VmDynamicStruct structure)
+        {
+            var fields = new Dictionary<string, VmValue>();
+            foreach (var field in structure.fields ?? Array.Empty<VmNamedDynamicVariable>())
+            {
+                fields[field.name.data] = ToVmValue(field.value);
+            }
+
+            return VmValue.FromFields(fields);
+        }
+
+        /// <summary>
+        /// Appends one field of token metadata as its own line. The contract seal is written out in
+        /// sentences, because a seal cannot be removed once it is set.
+        /// </summary>
+        private static void AppendTokenMetadataField(StringBuilder sb, VmNamedDynamicVariable field, string symbol)
+        {
+            sb.AppendLine();
+
+            // The chain takes the seal only as the Int64 1. Any other value under that key is shown as
+            // it is, and the chain refuses it.
+            if (field.name.data == StandardMeta.Token.sealed_contract.data && field.value.type == VmType.Int64 && field.value.data is long seal && seal == 1)
+            {
+                sb.AppendLine($"This seals {symbol} against contracts. The token can never get a VM contract. The seal cannot be removed.");
+                return;
+            }
+
+            var value = VmDynamicVariableToString(field.value);
+            if (value.Length > 100)
+            {
+                value = $"{value.Substring(0, 100)}... [Cannot display whole value, too long: {value.Length}]";
+            }
+            sb.AppendLine($"\u2022 {field.name.data}: {value}");
         }
 
         private static string FormatCarbonInstanceId(ulong instanceId)
@@ -729,7 +806,7 @@ namespace Poltergeist
 
         private static string FormatCarbonAddress(Bytes32 address)
         {
-            return Address.FromBytes(address.bytes).ToString();
+            return ShortenAddress(Address.FromBytes(address.bytes).ToString());
         }
 
         private static void ResolveTokenByCarbonId(ulong tokenId, out string symbol, out uint decimals)
@@ -769,6 +846,20 @@ namespace Poltergeist
             sb.AppendLine($"To: {FormatCarbonAddress(to)}");
         }
 
+        private static void AppendCarbonFungibleBurn(StringBuilder sb, ulong tokenId, BigInteger amount, Bytes32 from)
+        {
+            var formattedAmount = FormatCarbonAmount(amount, tokenId, out var symbol);
+            sb.AppendLine($"★ Burn {formattedAmount} {symbol}");
+            sb.AppendLine($"From: {FormatCarbonAddress(from)}");
+        }
+
+        private static void AppendCarbonNonFungibleBurn(StringBuilder sb, ulong tokenId, ulong instanceId, Bytes32 from)
+        {
+            ResolveTokenByCarbonId(tokenId, out var symbol, out _);
+            sb.AppendLine($"★ Burn {symbol} NFT #{FormatCarbonInstanceId(instanceId)}");
+            sb.AppendLine($"From: {FormatCarbonAddress(from)}");
+        }
+
         private static string FormatMarketPrice(IntX price, ulong quoteTokenId, out string quoteSymbol)
         {
             ResolveTokenByCarbonId(quoteTokenId, out quoteSymbol, out var decimals);
@@ -802,7 +893,7 @@ namespace Poltergeist
             return new Timestamp(clamped).ToString();
         }
 
-        public static void FromTxMsgCall(TxMsgCall call, ref StringBuilder sb)
+        public static void FromTxMsgCall(TxMsgCall call, StringBuilder sb)
         {
             switch ((ModuleId)call.moduleId)
             {
@@ -831,13 +922,29 @@ namespace Poltergeist
                                     var metadata = CarbonBlob.New<VmDynamicStruct>(tokenInfo.metadata);
                                     foreach (var f in metadata.fields)
                                     {
-                                        var value = VmDynamicVariableToString(f.value);
-                                        if (value.Length > 100)
+                                        AppendTokenMetadataField(sb, f, tokenInfo.symbol.data);
+                                    }
+
+                                    break;
+                                }
+                            case TokenContract_Methods.UpdateTokenMetadata:
+                                {
+                                    var update = CarbonBlob.New<UpdateTokenMetadataArgs>(call.args);
+                                    ResolveTokenByCarbonId(update.tokenId, out var tokenSymbol, out _);
+                                    sb.AppendLine($"\u2605 Change the metadata of token {tokenSymbol}");
+
+                                    foreach (var f in update.metadata.fields)
+                                    {
+                                        // The chain merges an update into the stored metadata. It reads only
+                                        // an empty Array_Dynamic as the removal of a field.
+                                        if (f.value.type == VmType.Array_Dynamic && f.value.data is VmDynamicVariable[] items && items.Length == 0)
                                         {
-                                            value = $"{value.Substring(0, 100)}... [Cannot display whole value, too long: {value.Length}]";
+                                            sb.AppendLine();
+                                            sb.AppendLine($"\u2022 {f.name.data}: removed");
+                                            continue;
                                         }
-                                        sb.AppendLine();
-                                        sb.AppendLine($"\u2022 {f.name.data}: {value}");
+
+                                        AppendTokenMetadataField(sb, f, tokenSymbol);
                                     }
 
                                     break;
@@ -993,29 +1100,80 @@ namespace Poltergeist
             }
         }
 
-        public static void FromTxMsgCall_Multi(TxMsgCall_Multi call, ref StringBuilder sb)
+        public static void FromTxMsgCall_Multi(TxMsgCall_Multi call, StringBuilder sb)
         {
             foreach (var c in call.calls)
             {
-                FromTxMsgCall(c, ref sb);
+                FromTxMsgCall(c, sb);
             }
             return;
         }
 
-        public static Task<(string Description, string Error)> GetCarbonDescriptionAsync(TxMsg txMsg, bool devMode, CancellationToken cancellationToken = default)
+        // Hook used to lazily load a single Carbon token by its id when description parsing
+        // references a token that is not in the in-memory token list yet (e.g. a token created
+        // after the wallet last loaded its full token list). Wired by AccountManager at startup;
+        // tests can substitute a fake. Returns true if the token became available afterwards.
+        // When unset or returning false, the original token mapping error surfaces (previous
+        // behaviour), so genuinely unknown token ids still fail loudly.
+        public static Func<ulong, CancellationToken, Task<bool>> MissingCarbonTokenLoader;
+
+        public static async Task<(string Description, string Error)> GetCarbonDescriptionAsync(TxMsg txMsg, bool devMode, CancellationToken cancellationToken = default)
         {
             var sb = new StringBuilder();
 
+            // Carbon ids we already tried to lazily load. Each distinct id is attempted at most
+            // once, so a token that still cannot be resolved after a fetch surfaces the error
+            // instead of looping; this also bounds the retry loop.
+            var attemptedCarbonIds = new HashSet<ulong>();
+
+            while (true)
+            {
+                sb.Clear();
+                try
+                {
+                    BuildCarbonDescription(txMsg, sb);
+                    break;
+                }
+                catch (TokenMappingException ex) when (ex.CarbonId.HasValue && !attemptedCarbonIds.Contains(ex.CarbonId.Value) && MissingCarbonTokenLoader != null)
+                {
+                    // A referenced Carbon token id is missing from the loaded token list. Try a
+                    // one-off lazy fetch of just that token by carbon id, then rebuild, instead
+                    // of hard-failing the whole signing prompt.
+                    var carbonId = ex.CarbonId.Value;
+                    attemptedCarbonIds.Add(carbonId);
+
+                    var loaded = await MissingCarbonTokenLoader(carbonId, cancellationToken);
+                    if (!loaded)
+                    {
+                        throw; // genuinely unknown token id -> surface the original mapping error
+                    }
+                    // Token is now available; loop and rebuild the description.
+                }
+            }
+
+            if (sb.Length > 0)
+            {
+                return (sb.ToString(), null);
+            }
+
+            return (null, "Unknown transaction content.");
+        }
+
+        // Builds the human-readable Carbon transaction description into sb. Throws
+        // TokenMappingException (carrying the carbon id) when a referenced token id cannot be
+        // resolved; GetCarbonDescriptionAsync turns that into a lazy token fetch + retry.
+        private static void BuildCarbonDescription(TxMsg txMsg, StringBuilder sb)
+        {
             switch (txMsg.type)
             {
                 case TxTypes.Call:
                     {
-                        FromTxMsgCall((TxMsgCall)txMsg.msg, ref sb);
+                        FromTxMsgCall((TxMsgCall)txMsg.msg, sb);
                         break;
                     }
                 case TxTypes.Call_Multi:
                     {
-                        FromTxMsgCall_Multi((TxMsgCall_Multi)txMsg.msg, ref sb);
+                        FromTxMsgCall_Multi((TxMsgCall_Multi)txMsg.msg, sb);
                         break;
                     }
                 case TxTypes.MintFungible:
@@ -1052,14 +1210,57 @@ namespace Poltergeist
                         sb.AppendLine($"To address: {Address.FromBytes(mint.to.bytes)}");
                         break;
                     }
+                // NFT transfers and burns arrive from dapps in these forms, and they reach the
+                // signing prompt as they are. The text "Call: <type>" tells the user nothing, and
+                // the fields of these messages can be read into a full sentence.
                 case TxTypes.TransferNonFungible_Single:
+                    {
+                        var transfer = (TxMsgTransferNonFungible_Single)txMsg.msg;
+                        AppendCarbonNonFungibleTransfer(sb, transfer.tokenId, new[] { transfer.instanceId }, txMsg.gasFrom, transfer.to);
+                        break;
+                    }
                 case TxTypes.TransferNonFungible_Single_GasPayer:
+                    {
+                        var transfer = (TxMsgTransferNonFungible_Single_GasPayer)txMsg.msg;
+                        AppendCarbonNonFungibleTransfer(sb, transfer.tokenId, new[] { transfer.instanceId }, transfer.from, transfer.to);
+                        break;
+                    }
                 case TxTypes.TransferNonFungible_Multi:
+                    {
+                        var transfer = (TxMsgTransferNonFungible_Multi)txMsg.msg;
+                        AppendCarbonNonFungibleTransfer(sb, transfer.tokenId, transfer.instanceIds, txMsg.gasFrom, transfer.to);
+                        break;
+                    }
                 case TxTypes.TransferNonFungible_Multi_GasPayer:
+                    {
+                        var transfer = (TxMsgTransferNonFungible_Multi_GasPayer)txMsg.msg;
+                        AppendCarbonNonFungibleTransfer(sb, transfer.tokenId, transfer.instanceIds, transfer.from, transfer.to);
+                        break;
+                    }
                 case TxTypes.BurnFungible:
+                    {
+                        var burn = (TxMsgBurnFungible)txMsg.msg;
+                        AppendCarbonFungibleBurn(sb, burn.tokenId, (BigInteger)burn.amount, txMsg.gasFrom);
+                        break;
+                    }
                 case TxTypes.BurnFungible_GasPayer:
+                    {
+                        var burn = (TxMsgBurnFungible_GasPayer)txMsg.msg;
+                        AppendCarbonFungibleBurn(sb, burn.tokenId, (BigInteger)burn.amount, burn.from);
+                        break;
+                    }
                 case TxTypes.BurnNonFungible:
+                    {
+                        var burn = (TxMsgBurnNonFungible)txMsg.msg;
+                        AppendCarbonNonFungibleBurn(sb, burn.tokenId, burn.instanceId, txMsg.gasFrom);
+                        break;
+                    }
                 case TxTypes.BurnNonFungible_GasPayer:
+                    {
+                        var burn = (TxMsgBurnNonFungible_GasPayer)txMsg.msg;
+                        AppendCarbonNonFungibleBurn(sb, burn.tokenId, burn.instanceId, burn.from);
+                        break;
+                    }
                 case TxTypes.Trade:
                     sb.AppendLine($"Call: {txMsg.type}");
                     break;
@@ -1067,14 +1268,6 @@ namespace Poltergeist
                     sb.AppendLine($"Unknown call: {txMsg.type}");
                     break;
             }
-
-
-            if (sb.Length > 0)
-            {
-                return Task.FromResult<(string, string)>((sb.ToString(), null));
-            }
-
-            return Task.FromResult<(string, string)>((null, "Unknown transaction content."));
         }
     }
 }

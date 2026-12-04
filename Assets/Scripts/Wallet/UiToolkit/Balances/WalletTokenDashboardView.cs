@@ -122,7 +122,7 @@ namespace Poltergeist.UiToolkit.Balances
             this.onExit = onExit ?? throw new ArgumentNullException(nameof(onExit));
 
             transactionDialogs = new WalletUiTransactionDialogs(this.modalHost, () => AccountManager.Instance, SetStatus);
-            transactionUi = new WalletUiTransactionAdapter(authService, authUi ?? throw new ArgumentNullException(nameof(authUi)), SetStatus, SetActionsEnabled, ShowSendProgressAsync, StartConfirmationAsync);
+            transactionUi = new WalletUiTransactionAdapter(authService, authUi ?? throw new ArgumentNullException(nameof(authUi)), SetStatus, SetActionsEnabled, ShowSendProgressAsync, StartConfirmationAsync, ConfirmSendAnywayAsync);
             transactionDialogs.RegisterBlockingPanels(null, null, null, null);
             transactionOrchestrator = new WalletTransactionOrchestrator(() => AccountManager.Instance, transactionUi);
 
@@ -855,9 +855,9 @@ namespace Poltergeist.UiToolkit.Balances
                 : $"{entry.Symbol} • {token.Name}";
             tokenSubtitleLabel.text = string.Empty;
 
-            if (ResourceManager.Instance != null)
+            if (TextureProvider.Instance != null)
             {
-                var iconTexture = ResourceManager.Instance.GetToken(entry.Symbol, platform) as Texture2D;
+                var iconTexture = TextureProvider.Instance.GetTokenIcon(entry.Symbol, platform) as Texture2D;
                 tokenIcon.image = iconTexture;
                 tokenIcon.style.display = iconTexture != null ? DisplayStyle.Flex : DisplayStyle.None;
             }
@@ -1046,13 +1046,20 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var amount = await PromptAmountAsync(symbol, availability.Data1, availability.Data2, initialValue: "0");
+            var maxAmount = await transferService.GetMaxTransferAsync(symbol, destination);
+            if (maxAmount < availability.Data1)
+            {
+                await ShowErrorAsync($"Not enough {symbol}.");
+                return;
+            }
+
+            var amount = await PromptAmountAsync(symbol, availability.Data1, maxAmount, initialValue: string.Empty);
             if (amount <= 0)
             {
                 return;
             }
 
-            var planResult = transferService.BuildFungibleTransferDraft(symbol, amount, destination);
+            var planResult = await transferService.BuildFungibleTransferDraftAsync(symbol, amount, destination);
             if (!planResult.Success)
             {
                 await ShowErrorAsync(planResult.Error);
@@ -1082,20 +1089,8 @@ namespace Poltergeist.UiToolkit.Balances
 
             var soulDecimals = Tokens.GetTokenDecimals(symbol, accountManager.CurrentPlatform);
             var minStake = WalletAmountParser.FromDecimal(0.1m, soulDecimals);
-            var maxStake = entry.Available;
-            var oneSoul = WalletAmountParser.FromDecimal(1m, soulDecimals);
-            var defaultStakeText = "0";
-            if (maxStake > oneSoul)
-            {
-                var defaultStake = maxStake - oneSoul;
-                if (defaultStake < minStake)
-                {
-                    defaultStake = minStake;
-                }
-                var displayPrecision = accountManager.Settings?.balanceDisplayPrecision ?? 4;
-                defaultStakeText = WalletAmountFormatter.Format(defaultStake, soulDecimals, displayPrecision);
-            }
-            var amount = await PromptAmountAsync(symbol, minStake, maxStake, BuildStakeCaption(entry, soulDecimals), defaultStakeText);
+            var maxStake = await stakeService.GetMaxStakeAsync();
+            var amount = await PromptAmountAsync(symbol, minStake, maxStake, BuildStakeCaption(entry, soulDecimals));
             if (amount <= 0)
             {
                 return;
@@ -1113,7 +1108,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var draftResult = stakeService.BuildStakeDraft(amount);
+            var draftResult = await stakeService.BuildStakeDraftAsync(amount);
             if (!draftResult.Success)
             {
                 await ShowErrorAsync(draftResult.Error);
@@ -1148,7 +1143,7 @@ namespace Poltergeist.UiToolkit.Balances
 
             var soulDecimals = Tokens.GetTokenDecimals(DomainSettings.StakingTokenSymbol, accountManager.CurrentPlatform);
             var minUnstake = WalletAmountParser.FromDecimal(0.1m, soulDecimals);
-            var amount = await PromptAmountAsync(DomainSettings.StakingTokenSymbol, minUnstake, entry.Staked, initialValue: "0");
+            var amount = await PromptAmountAsync(DomainSettings.StakingTokenSymbol, minUnstake, entry.Staked, initialValue: string.Empty);
             if (amount <= 0)
             {
                 return;
@@ -1172,7 +1167,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var draftResult = stakeService.BuildUnstakeDraft(amount);
+            var draftResult = await stakeService.BuildUnstakeDraftAsync(amount);
             if (!draftResult.Success)
             {
                 await ShowErrorAsync(draftResult.Error);
@@ -1210,7 +1205,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var draftResult = stakeService.BuildClaimKcalDraft(entry.Claimable);
+            var draftResult = await stakeService.BuildClaimKcalDraftAsync(entry.Claimable);
             if (!draftResult.Success)
             {
                 await ShowErrorAsync(draftResult.Error);
@@ -1232,13 +1227,20 @@ namespace Poltergeist.UiToolkit.Balances
             var minBurn = entry.Decimals == 0
                 ? BigInteger.One
                 : WalletAmountParser.FromDecimal(0.1m, entry.Decimals);
-            var amount = await PromptAmountAsync(entry.Symbol, minBurn, entry.Available, initialValue: "0");
+            var maxBurn = await burnService.GetMaxFungibleBurnAsync(entry.Symbol);
+            if (maxBurn < minBurn)
+            {
+                await ShowErrorAsync($"Not enough {entry.Symbol} to burn.");
+                return;
+            }
+
+            var amount = await PromptAmountAsync(entry.Symbol, minBurn, maxBurn, initialValue: string.Empty);
             if (amount <= 0)
             {
                 return;
             }
 
-            var prep = burnService.PrepareFungibleBurn(entry.Symbol, entry.Available, amount);
+            var prep = await burnService.PrepareFungibleBurnAsync(entry.Symbol, entry.Available, amount);
             if (!prep.Success)
             {
                 await ShowErrorAsync(prep.Error);
@@ -1258,7 +1260,7 @@ namespace Poltergeist.UiToolkit.Balances
 
         private async Task ClaimSmRewardAsync()
         {
-            var draftResult = stakeService.BuildClaimSmRewardDraft();
+            var draftResult = await stakeService.BuildClaimSmRewardDraftAsync();
             if (!draftResult.Success)
             {
                 await ShowErrorAsync(draftResult.Error);
@@ -1373,7 +1375,12 @@ namespace Poltergeist.UiToolkit.Balances
             var caption = string.IsNullOrWhiteSpace(captionOverride)
                 ? $"Amount between {WalletAmountFormatter.Format(minAmount, decimals, displayPrecision)} and {WalletAmountFormatter.Format(maxAmount, decimals, displayPrecision)} {symbol}"
                 : captionOverride;
-            var maxText = WalletAmountFormatter.Format(maxAmount, decimals, displayPrecision);
+            // "Max" fills in every decimal of the token. A text cut to the display precision would
+            // send, stake or burn a little less than the maximum.
+            var maxText = WalletAmountFormatter.Format(maxAmount, decimals, (int)decimals);
+            // Without an initial value the dialog opens with the maximum, which Stake wants. Send,
+            // Unstake and Burn open it empty. A 0 in the field could not be typed over on Android,
+            // because the keyboard there does not select the text, and "1" became "01".
             var defaultValueText = initialValue ?? maxText;
             var (amountResult, amountInput) = await WalletUiModalHelper.ShowAmountInputDialogAsync(
                 modalHost,
@@ -1447,21 +1454,6 @@ namespace Poltergeist.UiToolkit.Balances
             SetStatus(message);
         }
 
-        private string BuildFiatLine(string available, string staked)
-        {
-            if (string.IsNullOrWhiteSpace(available) && string.IsNullOrWhiteSpace(staked))
-            {
-                return string.Empty;
-            }
-
-            if (!string.IsNullOrWhiteSpace(available) && !string.IsNullOrWhiteSpace(staked))
-            {
-                return $"≈ {available} (liquid) + {staked} (staked)";
-            }
-
-            return $"≈ {(!string.IsNullOrWhiteSpace(available) ? available : staked)}";
-        }
-
         private string FormatSupply(string raw, uint decimals, string symbol)
         {
             if (string.IsNullOrWhiteSpace(raw))
@@ -1484,15 +1476,44 @@ namespace Poltergeist.UiToolkit.Balances
 
         private string SumFiat(string availableFiat, string stakedFiat)
         {
-            // Both values already come preformatted; we can only sum if both parse cleanly to decimal.
-            if (decimal.TryParse(availableFiat?.Replace("$", string.Empty).Replace(",", string.Empty), NumberStyles.Any, CultureInfo.InvariantCulture, out var available) &&
-                decimal.TryParse(stakedFiat?.Replace("$", string.Empty).Replace(",", string.Empty), NumberStyles.Any, CultureInfo.InvariantCulture, out var staked))
+            // Both values are text made by GetTokenWorth. It writes the amount, then the currency,
+            // with invariant separators.
+            // The old code removed only the "$" sign, and every other currency symbol then broke the
+            // parsing. It also removed every comma, which destroys an amount whose decimal mark is a
+            // comma. Keeping the digits and the invariant dot alone handles both cases.
+            if (TryParseFiat(availableFiat, out var available) && TryParseFiat(stakedFiat, out var staked))
             {
                 var total = available + staked;
-                return $"≈ {WalletAmountFormatter.Format(total, MoneyFormatType.Standard)} $";
+                var currency = ExtractCurrencySuffix(availableFiat) ?? "$";
+                return $"≈ {WalletAmountFormatter.Format(total, MoneyFormatType.Standard)} {currency}";
             }
 
             return availableFiat ?? stakedFiat ?? string.Empty;
+        }
+
+        private static bool TryParseFiat(string value, out decimal amount)
+        {
+            amount = 0m;
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                return false;
+            }
+
+            var digits = new string(value.Where(ch => char.IsDigit(ch) || ch == '.').ToArray());
+            return decimal.TryParse(digits, NumberStyles.Number, CultureInfo.InvariantCulture, out amount);
+        }
+
+        // The currency GetTokenWorth wrote after the amount. From "12.34 €" it returns "€".
+        private static string ExtractCurrencySuffix(string value)
+        {
+            var trimmed = value?.Trim();
+            if (string.IsNullOrEmpty(trimmed))
+            {
+                return null;
+            }
+
+            var suffix = new string(trimmed.Reverse().TakeWhile(ch => !char.IsDigit(ch) && ch != '.').Reverse().ToArray()).Trim();
+            return string.IsNullOrEmpty(suffix) ? null : suffix;
         }
 
         private string BuildStakeCaption(WalletBalanceEntry entry, uint decimals)
@@ -1517,7 +1538,7 @@ namespace Poltergeist.UiToolkit.Balances
                 caption += $"\nExpected daily KCAL: {WalletAmountFormatter.Format(expectedKcal.Value, fmt)}";
             }
 
-            caption += "\nStaking locks SOUL for 24 hours.";
+            caption += $"\nStaking locks SOUL for {WalletStakeService.UnstakeCooldownSeconds} seconds.";
             return caption;
         }
 
@@ -1562,7 +1583,7 @@ namespace Poltergeist.UiToolkit.Balances
                 message += "\n\nSoul Master rewards are distributed evenly to every wallet with 50K or more SOUL. As you are staking over 100K SOUL, to maximise your rewards, you may wish to stake each 50K SOUL in a separate wallet.";
             }
 
-            message += "\n\nPlease note, after staking you won't be able to unstake SOUL tokens for next 24 hours.";
+            message += $"\n\nPlease note, after staking you won't be able to unstake SOUL tokens for the next {WalletStakeService.UnstakeCooldownSeconds} seconds.";
             return message;
         }
 
@@ -1594,10 +1615,11 @@ namespace Poltergeist.UiToolkit.Balances
                 return true;
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
+            // This only asks whether the wallet holds any fuel at all. The real amount is checked
+            // against the gas offer once the draft has been priced. See
+            // WalletFeeRequirement.DescribeMissingFuel.
             var tcs = new TaskCompletionSource<(PromptResult result, string error)>(TaskCreationOptions.RunContinuationsAsynchronously);
-            feeRequirement.EnsureKcal(minFee, (result, error) => tcs.TrySetResult((result, error)));
+            feeRequirement.EnsureKcal(System.Numerics.BigInteger.One, (result, error) => tcs.TrySetResult((result, error)));
             var (res, errorText) = await tcs.Task;
             if (res == PromptResult.Success)
             {
@@ -1661,15 +1683,24 @@ namespace Poltergeist.UiToolkit.Balances
             WalletUiCommon.SetButtonEnabledVisual(button, enabled, WalletUiTheme.TextPrimary, WalletUiTheme.TextMuted);
         }
 
-        private Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+        private Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
-            return transactionDialogs.ShowSendProgressAsync(description, txCount);
+            return transactionDialogs.ShowSendProgressAsync(description, feeSummary, txCount);
         }
 
         private Task<(Hash hash, TransactionResult txResult, string error)> StartConfirmationAsync(Hash hash, bool refreshBalanceAfterConfirmation)
         {
             return transactionDialogs.StartConfirmationAsync(hash, refreshBalanceAfterConfirmation);
         }
+
+        // The send path asks this before it sends a transaction the node expects to fail. The
+        // Enter key does not answer it, so a stray keystroke cannot send the transaction.
+        private async Task<bool> ConfirmSendAnywayAsync(string warning)
+        {
+            var result = await WalletUiModalHelper.ShowConfirmAsync(modalHost, "Warning", warning, "Send anyway", "Cancel", enterConfirms: false);
+            return result == PromptResult.Success;
+        }
+
 
         private void TxResultMessage(Hash hash, TransactionResult txResult, string error, string successMessage, string failureMessage = null)
         {

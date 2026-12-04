@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Threading.Tasks;
 using PhantasmaPhoenix.Cryptography;
@@ -9,7 +10,7 @@ using Poltergeist.Wallet;
 namespace Poltergeist.UiToolkit
 {
     /// <summary>
-    /// UITK implementation of IWalletUiBridge so WalletLink can request user interaction without legacy UI.
+    /// UITK implementation of IWalletUiBridge so WalletLink can request user interaction.
     /// </summary>
     internal sealed class WalletUiToolkitBridge : IWalletUiBridge, IDisposable
     {
@@ -42,9 +43,34 @@ namespace Poltergeist.UiToolkit
 
         public async Task<bool> PromptAsync(string text)
         {
-            AppFocus.Instance?.StartFocus();
-            var result = await WalletUiModalHelper.ShowConfirmAsync(modalHost, "Phantasma Link", text ?? string.Empty, "Yes", "No");
+            return await ConfirmAsync("Phantasma Link", text ?? string.Empty, "Yes", "No");
+        }
+
+        public async Task<bool> ConfirmAsync(string title, string text, string confirmLabel = "Yes", string cancelLabel = "No")
+        {
+            WindowActivator.Instance?.Activate();
+            var result = await WalletUiModalHelper.ShowConfirmAsync(
+                modalHost,
+                string.IsNullOrWhiteSpace(title) ? "Confirmation" : title,
+                text ?? string.Empty,
+                string.IsNullOrWhiteSpace(confirmLabel) ? "Yes" : confirmLabel,
+                string.IsNullOrWhiteSpace(cancelLabel) ? "No" : cancelLabel);
             return result == PromptResult.Success;
+        }
+
+        public async Task<int> ChooseAsync(string title, string text, string choiceLabel, IReadOnlyList<string> options, int defaultIndex, string confirmLabel, string cancelLabel)
+        {
+            WindowActivator.Instance?.Activate();
+            var (result, index) = await WalletUiModalHelper.ShowChoiceDialogAsync(
+                modalHost,
+                string.IsNullOrWhiteSpace(title) ? "Confirmation" : title,
+                text ?? string.Empty,
+                choiceLabel,
+                options,
+                defaultIndex,
+                confirmLabel,
+                cancelLabel);
+            return result == PromptResult.Success ? index : -1;
         }
 
         public Task<(Hash hash, TransactionResult txResult, string error)> SendTransactionDraftAsync(WalletTransactionDraft draft, bool refreshBalanceAfterConfirmation = true)
@@ -176,9 +202,17 @@ namespace Poltergeist.UiToolkit
                 return authService.RequestPasswordAsync(description, platform, true, false, authUi, ignoreStoredPassword: false);
             }
 
-            public Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+            public Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
             {
-                return transactionDialogs.ShowSendProgressAsync(description, txCount);
+                return transactionDialogs.ShowSendProgressAsync(description, feeSummary, txCount);
+            }
+
+            // The Link flows ask this too, for a dapp's transaction and for a draft the wallet
+            // built itself.
+            public async Task<bool> ConfirmSendAnywayAsync(string warning)
+            {
+                var result = await WalletUiModalHelper.ShowConfirmAsync(modalHost, "Warning", warning, "Send anyway", "Cancel", enterConfirms: false);
+                return result == PromptResult.Success;
             }
 
             public void PushSendingState()

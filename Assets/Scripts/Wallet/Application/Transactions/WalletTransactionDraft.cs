@@ -14,24 +14,35 @@ namespace Poltergeist.Wallet
     /// </summary>
     public sealed class WalletTransactionDraft
     {
-        private WalletTransactionDraft(string description, string chain, BigInteger gasPrice, BigInteger gasLimit, ProofOfWork pow, byte[] script, IReadOnlyList<byte[]> scripts, TxMsg? carbonTx, byte[] payload, TransferRequest? transferRequest)
+        private WalletTransactionDraft(string description, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] script, IReadOnlyList<byte[]> scripts, TxMsg? carbonTx, byte[] payload, TransferRequest? transferRequest,
+            PhantasmaPhoenix.Protocol.Transaction prebuiltTransaction = null, SignatureKind prebuiltSignatureKind = SignatureKind.Ed25519)
         {
             Description = description ?? string.Empty;
             Chain = chain ?? string.Empty;
-            GasPrice = gasPrice;
-            GasLimit = gasLimit;
+            Fee = fee;
             PoW = pow;
             Script = script;
             Scripts = scripts;
             CarbonTx = carbonTx;
             Payload = payload;
             TransferRequest = transferRequest;
+            PrebuiltTransaction = prebuiltTransaction;
+            PrebuiltSignatureKind = prebuiltSignatureKind;
         }
 
         public string Description { get; }
         public string Chain { get; }
-        public BigInteger GasPrice { get; }
-        public BigInteger GasLimit { get; }
+
+        /// <summary>
+        /// The chain-derived fee estimate this transaction was built against.
+        /// </summary>
+        /// <remarks>
+        /// The ceilings are already in place. A Carbon transaction carries them in its TxMsg, and a
+        /// script carries them in its AllowGas call. The estimate is kept here so that the send
+        /// path can show the expected bill without pricing the transaction again.
+        /// </remarks>
+        public WalletFeeEstimate Fee { get; }
+
         public ProofOfWork PoW { get; }
         public byte[] Script { get; }
         public IReadOnlyList<byte[]> Scripts { get; }
@@ -39,22 +50,37 @@ namespace Poltergeist.Wallet
         public byte[] Payload { get; }
         public TransferRequest? TransferRequest { get; }
 
+        /// <summary>
+        /// A transaction a dApp built, which the wallet signs as it is (Link v5, spec §9.5): no new
+        /// expiry, no new payload, the dApp's own signatures kept. Null for a draft the wallet built.
+        /// <see cref="Script"/> and <see cref="Payload"/> are those of this transaction.
+        /// </summary>
+        public PhantasmaPhoenix.Protocol.Transaction PrebuiltTransaction { get; }
+
+        /// <summary>The key that signs <see cref="PrebuiltTransaction"/> (spec §9.7).</summary>
+        public SignatureKind PrebuiltSignatureKind { get; }
+
         public bool IsCarbonTransaction => CarbonTx.HasValue;
         public bool HasScripts => Script != null || (Scripts != null && Scripts.Count > 0);
 
-        public static WalletTransactionDraft ForSingleScript(string description, byte[] script, string chain, BigInteger gasPrice, BigInteger gasLimit, ProofOfWork pow, byte[] payload = null, TransferRequest? transferRequest = null)
+        public static WalletTransactionDraft ForSingleScript(string description, byte[] script, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] payload = null, TransferRequest? transferRequest = null)
         {
-            return new WalletTransactionDraft(description, chain, gasPrice, gasLimit, pow, script, null, null, payload, transferRequest);
+            return new WalletTransactionDraft(description, chain, fee, pow, script, null, null, payload, transferRequest);
         }
 
-        public static WalletTransactionDraft ForScripts(string description, IReadOnlyList<byte[]> scripts, string chain, BigInteger gasPrice, BigInteger gasLimit, ProofOfWork pow, byte[] payload = null, TransferRequest? transferRequest = null)
+        public static WalletTransactionDraft ForScripts(string description, IReadOnlyList<byte[]> scripts, string chain, WalletFeeEstimate fee, ProofOfWork pow, byte[] payload = null, TransferRequest? transferRequest = null)
         {
-            return new WalletTransactionDraft(description, chain, gasPrice, gasLimit, pow, null, scripts, null, payload, transferRequest);
+            return new WalletTransactionDraft(description, chain, fee, pow, null, scripts, null, payload, transferRequest);
         }
 
-        public static WalletTransactionDraft ForCarbon(string description, TxMsg tx, string chain, BigInteger gasPrice, BigInteger gasLimit, byte[] payload = null)
+        public static WalletTransactionDraft ForCarbon(string description, TxMsg tx, string chain, WalletFeeEstimate fee, byte[] payload = null)
         {
-            return new WalletTransactionDraft(description, chain, gasPrice, gasLimit, ProofOfWork.None, null, null, tx, payload, null);
+            return new WalletTransactionDraft(description, chain, fee, ProofOfWork.None, null, null, tx, payload, null);
+        }
+
+        public static WalletTransactionDraft ForPrebuiltTransaction(string description, PhantasmaPhoenix.Protocol.Transaction tx, WalletFeeEstimate fee, SignatureKind signatureKind)
+        {
+            return new WalletTransactionDraft(description, tx.ChainName, fee, ProofOfWork.None, tx.Script, null, null, tx.Payload, null, tx, signatureKind);
         }
     }
 

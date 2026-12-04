@@ -54,7 +54,6 @@ namespace Poltergeist.Wallet
             state.MnemonicLength = snapshot.MnemonicOptions.Length > 0 ? snapshot.MnemonicOptions[snapshot.MnemonicIndex] : state.MnemonicLength;
             state.PasswordMode = snapshot.PasswordModes.Length > 0 ? snapshot.PasswordModes[snapshot.PasswordModeIndex] : state.PasswordMode;
             state.LogLevel = snapshot.LogLevels.Length > 0 ? snapshot.LogLevels[snapshot.LogLevelIndex] : state.LogLevel;
-            state.UiTheme = snapshot.UiThemes.Length > 0 ? snapshot.UiThemes[snapshot.UiThemeIndex] : state.UiTheme;
             state.ScrollY = 0f;
         }
 
@@ -130,16 +129,6 @@ namespace Poltergeist.Wallet
             state.LogLevel = value;
         }
 
-        public void SetUiThemeIndex(int index)
-        {
-            var settings = GetSettings();
-            var opts = EnsureOptions();
-            var clampedIndex = Mathf.Clamp(index, 0, opts.UiThemes.Length - 1);
-            var value = opts.UiThemes[clampedIndex];
-            settings.uiThemeName = value.ToString();
-            state.UiTheme = value;
-        }
-
         public void SetUiPreviewDeviceIndex(int index)
         {
             var settings = GetSettings();
@@ -174,24 +163,6 @@ namespace Poltergeist.Wallet
             GetSettings().nexusName = value;
         }
 
-        public void SetFeePrice(string value)
-        {
-            var settings = GetSettings();
-            if (BigInteger.TryParse(value, out var parsed))
-            {
-                settings.feePrice = parsed;
-            }
-        }
-
-        public void SetFeeLimit(string value)
-        {
-            var settings = GetSettings();
-            if (BigInteger.TryParse(value, out var parsed))
-            {
-                settings.feeLimit = parsed;
-            }
-        }
-
         public void SetBalanceDisplayThreshold(string value)
         {
             var settings = GetSettings();
@@ -207,6 +178,19 @@ namespace Poltergeist.Wallet
             if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
             {
                 settings.balanceDisplayPrecision = Mathf.Clamp(parsed, 0, 18);
+            }
+        }
+
+        /// <summary>
+        /// Sets the percentage added to the ceilings a transaction offers. An unreadable value
+        /// leaves the setting alone, like the other numeric fields of this screen.
+        /// </summary>
+        public void SetFeeOfferMarginPercent(string value)
+        {
+            var settings = GetSettings();
+            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+            {
+                settings.feeOfferMarginPercent = Mathf.Clamp(parsed, 0, 100);
             }
         }
 
@@ -230,11 +214,7 @@ namespace Poltergeist.Wallet
                 if (parsed is -1 or (>= 1 and <= 120))
                 {
                     settings.uiFramerate = parsed;
-                    if (settings.uiFramerate > 0)
-                    {
-                        QualitySettings.vSyncCount = 0;
-                        Application.targetFrameRate = settings.uiFramerate;
-                    }
+                    settings.ApplyUiFramerate();
                 }
             }
         }
@@ -287,24 +267,6 @@ namespace Poltergeist.Wallet
             GetSettings().useVmTransactions = value;
         }
 
-        public void SetScriptlessMaxGas(string value)
-        {
-            var settings = GetSettings();
-            if (BigInteger.TryParse(value, out var parsed))
-            {
-                settings.scriptlessMaxGas = parsed;
-            }
-        }
-
-        public void SetScriptlessMaxData(string value)
-        {
-            var settings = GetSettings();
-            if (BigInteger.TryParse(value, out var parsed))
-            {
-                settings.scriptlessMaxData = parsed;
-            }
-        }
-
         private Settings GetSettings()
         {
             var accountManager = accountProvider();
@@ -335,7 +297,6 @@ namespace Poltergeist.Wallet
             state.MnemonicLength = snapshot.MnemonicOptions.Length > 0 ? snapshot.MnemonicOptions[snapshot.MnemonicIndex] : state.MnemonicLength;
             state.PasswordMode = snapshot.PasswordModes.Length > 0 ? snapshot.PasswordModes[snapshot.PasswordModeIndex] : state.PasswordMode;
             state.LogLevel = snapshot.LogLevels.Length > 0 ? snapshot.LogLevels[snapshot.LogLevelIndex] : state.LogLevel;
-            state.UiTheme = snapshot.UiThemes.Length > 0 ? snapshot.UiThemes[snapshot.UiThemeIndex] : state.UiTheme;
         }
     }
 }

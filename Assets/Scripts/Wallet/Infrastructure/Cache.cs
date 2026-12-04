@@ -57,6 +57,8 @@ public static class Cache
         public string walletName;
     }
 
+    // The timestamp has to be in UTC. GetFilePathIfCacheIsValid compares it with DateTime.UtcNow,
+    // so a timestamp in local time would move every cache lifetime by the offset of the machine.
     private static void UpdateRegistry(string CacheId, DateTime Timestamp, int Size, string WalletName)
     {
         List<CacheInfo> cacheInfos = new();
@@ -171,7 +173,7 @@ public static class Cache
 
         File.WriteAllText(filePath, CacheContents);
 
-        UpdateRegistry(CacheId, DateTime.Now, System.Text.ASCIIEncoding.ASCII.GetByteCount(CacheContents), WalletName);
+        UpdateRegistry(CacheId, DateTime.UtcNow, System.Text.ASCIIEncoding.ASCII.GetByteCount(CacheContents), WalletName);
     }
 
     public static void AddTexture(string CacheId, Texture2D CacheContents, string WalletAddress = "", string WalletName = "")
@@ -194,7 +196,7 @@ public static class Cache
         byte[] bytes = CacheContents.EncodeToPNG();
         File.WriteAllBytes(filePath, bytes);
 
-        UpdateRegistry(CacheId, DateTime.Now, bytes.Length, WalletName);
+        UpdateRegistry(CacheId, DateTime.UtcNow, bytes.Length, WalletName);
     }
     public static void ClearTexture(string CacheId, string WalletAddress = "", string WalletName = "")
     {
@@ -205,7 +207,7 @@ public static class Cache
 
         File.Delete(filePath);
 
-        UpdateRegistry(CacheId, DateTime.Now, 0, WalletName);
+        UpdateRegistry(CacheId, DateTime.UtcNow, 0, WalletName);
     }
 
     public static void SaveTokenDatas(string CacheId, FileType FileType, TokenDataResult[] CacheContents, string WalletAddress = "", string WalletName = "")
@@ -219,7 +221,7 @@ public static class Cache
 
         File.WriteAllText(filePath, serializedCacheContents);
 
-        UpdateRegistry(CacheId, DateTime.Now, System.Text.ASCIIEncoding.ASCII.GetByteCount(serializedCacheContents), WalletName);
+        UpdateRegistry(CacheId, DateTime.UtcNow, System.Text.ASCIIEncoding.ASCII.GetByteCount(serializedCacheContents), WalletName);
     }
 
     public static void ClearDataNode(string CacheId, FileType FileType, string WalletAddress = "", string WalletName = "")
@@ -231,7 +233,7 @@ public static class Cache
 
         File.Delete(filePath);
 
-        UpdateRegistry(CacheId, DateTime.Now, 0, WalletName);
+        UpdateRegistry(CacheId, DateTime.UtcNow, 0, WalletName);
     }
 
     public static string GetAsString(string CacheId, FileType FileType, int CacheLifetimeInMinutes, string WalletAddress = "")

@@ -25,7 +25,7 @@ namespace Poltergeist.UiToolkit.Settings
 {
     /// <summary>
     /// Settings screen for UITK, composed with shared form builders to keep UI consistent.
-    /// Mirrors LegacyUI settings behavior with confirmations and dev tools.
+    /// Settings screen for runtime UI Toolkit flows, including confirmations and dev tools.
     /// </summary>
     public sealed class WalletSettingsView : IDisposable
     {
@@ -37,7 +37,6 @@ namespace Poltergeist.UiToolkit.Settings
         private readonly WalletSettingsPresenter presenter;
         private readonly WalletSettingsActions actions;
         private readonly WalletSettingsViewState viewState;
-        private readonly Action onReady;
         private readonly Action onExit;
         private readonly Func<string, string, Task<ValidationResult>> onOpenDebugNft;
         private EventCallback<KeyDownEvent> tabBlockHandler;
@@ -56,7 +55,6 @@ namespace Poltergeist.UiToolkit.Settings
         private PopupField<string> mnemonicDropdown;
         private PopupField<string> passwordModeDropdown;
         private PopupField<string> logLevelDropdown;
-        private PopupField<string> uiThemeDropdown;
 #if UITK_DESKTOP_PREVIEW_SUPPORTED
         private PopupField<string> previewDeviceDropdown;
 #endif
@@ -67,16 +65,13 @@ namespace Poltergeist.UiToolkit.Settings
         private TextField nftExplorerUrlField;
         private TextField poaUrlField;
         private TextField nexusNameField;
-        private TextField feePriceField;
-        private TextField feeLimitField;
         private TextField balanceThresholdField;
         private TextField balancePrecisionField;
+        private TextField feeOfferMarginField;
         private TextField framerateField;
         private TextField uiScaleMultiplierField;
         private TextField windowWidthField;
         private TextField windowHeightField;
-        private TextField scriptlessGasField;
-        private TextField scriptlessDataField;
         private Toggle devModeToggle;
         private Toggle devNoValidationToggle;
         private Toggle useVmTransactionsToggle;
@@ -91,8 +86,6 @@ namespace Poltergeist.UiToolkit.Settings
         private VisualElement devNoValidationRow;
         private VisualElement useVmTransactionsRow;
         private VisualElement showUnstableToolsRow;
-        private VisualElement scriptlessGasRow;
-        private VisualElement scriptlessDataRow;
         private Button deleteEverythingButton;
         private Button stakingInfoButton;
         private Button addressInfoButton;
@@ -106,9 +99,12 @@ namespace Poltergeist.UiToolkit.Settings
         private string activeTabKey;
         private VisualElement generalSection;
         private VisualElement endpointsSection;
-        private VisualElement feesSection;
         private VisualElement performanceSection;
         private VisualElement advancedSection;
+        private const string DappsTabKey = "dapps";
+        private VisualElement dappsSection;
+        private VisualElement dappsList;
+        private VisualElement dappsActions;
         private VisualElement actionsContainer;
         private VisualElement scrollWrapper;
         private VisualElement bodyContainer;
@@ -124,12 +120,11 @@ namespace Poltergeist.UiToolkit.Settings
 
         private bool isPopulating;
 
-        public WalletSettingsView(VisualElement host, WalletApplicationContext context, WalletUiModalHost modalHost, Action onReady, Action onExit, Func<string, string, Task<ValidationResult>> onOpenDebugNft = null)
+        public WalletSettingsView(VisualElement host, WalletApplicationContext context, WalletUiModalHost modalHost, Action onExit, Func<string, string, Task<ValidationResult>> onOpenDebugNft = null)
         {
             presenter = context.SettingsPresenter ?? throw new ArgumentNullException(nameof(context.SettingsPresenter));
             actions = context.SettingsActions ?? throw new ArgumentNullException(nameof(context.SettingsActions));
             viewState = presenter.State ?? new WalletSettingsViewState();
-            this.onReady = onReady;
             this.onExit = onExit ?? throw new ArgumentNullException(nameof(onExit));
             this.onOpenDebugNft = onOpenDebugNft;
             this.modalHost = modalHost ?? throw new ArgumentNullException(nameof(modalHost));
@@ -148,7 +143,6 @@ namespace Poltergeist.UiToolkit.Settings
         public void OnAccountsReady()
         {
             Refresh();
-            onReady?.Invoke();
         }
 
         public void MarkAsActive()
@@ -194,7 +188,11 @@ namespace Poltergeist.UiToolkit.Settings
             }
             else if (requiresReconfiguration)
             {
-                title = "Wallet Setup (Connection failed)";
+                // The same difference as in the dialog that sent the user here. The endpoint may be
+                // working and may simply answer in a form this build does not know.
+                title = AccountManager.Instance?.TokensInitFailure == TokensInitFailureKind.UnreadableResponse
+                    ? "Wallet Setup (Unsupported node)"
+                    : "Wallet Setup (Connection failed)";
             }
 
             subHeader.SubtitleLabel.text = title;
@@ -407,16 +405,12 @@ namespace Poltergeist.UiToolkit.Settings
             mnemonicDropdown = WalletUiFormFactory.CreateDropdown("Seed length", Array.Empty<string>(), 0, idx => OnChanged(() => presenter.SetMnemonicIndex(idx)));
             passwordModeDropdown = WalletUiFormFactory.CreateDropdown("Password mode", Array.Empty<string>(), 0, idx => OnChanged(() => presenter.SetPasswordModeIndex(idx)));
             logLevelDropdown = WalletUiFormFactory.CreateDropdown("Log level", Array.Empty<string>(), 0, idx => OnChanged(() => presenter.SetLogLevelIndex(idx)));
-            uiThemeDropdown = WalletUiFormFactory.CreateDropdown("UI Theme", Array.Empty<string>(), 0, idx => OnChanged(() => presenter.SetUiThemeIndex(idx), true));
             logFolderPathField = WalletUiFormFactory.CreateTextField("Log folder path (optional)", string.Empty, value => OnChanged(() => presenter.SetLogFolderPath(value)));
 
             generalSection.Add(WalletUiFormFactory.CreateLabeledRow("Currency", currencyDropdown));
             generalSection.Add(WalletUiFormFactory.CreateLabeledRow("Seed length", mnemonicDropdown));
             generalSection.Add(WalletUiFormFactory.CreateLabeledRow("Password mode", passwordModeDropdown));
             generalSection.Add(WalletUiFormFactory.CreateLabeledRow("Log level", logLevelDropdown));
-            var uiThemeRow = WalletUiFormFactory.CreateLabeledRow("UI Theme", uiThemeDropdown);
-            uiThemeRow.style.display = DisplayStyle.None; // Temporarily hide UI theme selection.
-            generalSection.Add(uiThemeRow);
             generalSection.Add(WalletUiFormFactory.CreateLabeledRow("Log folder path", logFolderPathField, "Leave empty to use default log location"));
 
             endpointsSection = WalletUiFormFactory.CreateFormSection(string.Empty);
@@ -455,18 +449,6 @@ namespace Poltergeist.UiToolkit.Settings
             AddTabSection("chain", "Chain", endpointsSection);
             AddTabSection("general", "General", generalSection);
 
-            feesSection = WalletUiFormFactory.CreateFormSection(string.Empty);
-            feePriceField = WalletUiFormFactory.CreateTextField("Phantasma fee price", string.Empty, value => OnChanged(() => presenter.SetFeePrice(value)));
-            feeLimitField = WalletUiFormFactory.CreateTextField("Phantasma fee limit", string.Empty, value => OnChanged(() => presenter.SetFeeLimit(value)));
-            feesSection.Add(WalletUiFormFactory.CreateLabeledRow("Phantasma fee price", feePriceField));
-            feesSection.Add(WalletUiFormFactory.CreateLabeledRow("Phantasma fee limit", feeLimitField));
-            scriptlessGasField = WalletUiFormFactory.CreateTextField("Scriptless max gas", string.Empty, value => OnChanged(() => presenter.SetScriptlessMaxGas(value)));
-            scriptlessDataField = WalletUiFormFactory.CreateTextField("Scriptless max data", string.Empty, value => OnChanged(() => presenter.SetScriptlessMaxData(value)));
-            scriptlessGasRow = WalletUiFormFactory.CreateLabeledRow("Scriptless max gas", scriptlessGasField);
-            scriptlessDataRow = WalletUiFormFactory.CreateLabeledRow("Scriptless max data", scriptlessDataField);
-            feesSection.Add(scriptlessGasRow);
-            feesSection.Add(scriptlessDataRow);
-            AddTabSection("fees", "Fees", feesSection);
 
             performanceSection = WalletUiFormFactory.CreateFormSection(string.Empty);
             framerateField = WalletUiFormFactory.CreateTextField("UI framerate (-1 for default)", string.Empty, value => OnChanged(() => presenter.SetUiFramerate(value)));
@@ -502,6 +484,9 @@ namespace Poltergeist.UiToolkit.Settings
                     presenter.SetShowUnstableTools(value);
                     UpdateUnstableToolVisibility(devModeToggle?.value ?? false, value);
                 }));
+            feeOfferMarginField = WalletUiFormFactory.CreateTextField("Fee offer margin (%)", string.Empty, value => OnChanged(() => presenter.SetFeeOfferMarginPercent(value)));
+            advancedSection.Add(WalletUiFormFactory.CreateLabeledRow("Fee offer margin (%)", feeOfferMarginField,
+                "0 offers exactly what the fee plan says. A margin raises the offer only. What a transaction does not use comes back, and a transaction that fails pays for the work the chain did, up to the whole offer. A margin also raises the balance you need to send at all."));
             advancedSection.Add(WalletUiFormFactory.CreateLabeledRow(string.Empty, logOverwriteToggle));
             advancedSection.Add(WalletUiFormFactory.CreateLabeledRow(string.Empty, devModeToggle));
             devNoValidationRow = WalletUiFormFactory.CreateLabeledRow(string.Empty, devNoValidationToggle);
@@ -512,14 +497,43 @@ namespace Poltergeist.UiToolkit.Settings
             advancedSection.Add(showUnstableToolsRow);
             AddTabSection("advanced", "Advanced", advancedSection);
 
+            // The dApps connected through Phantasma Link v5 (spec §7 asks for a list with a revoke).
+            // A revoke acts at once, so the footer's Apply and Revert have nothing to do with it.
+            dappsSection = WalletUiFormFactory.CreateFormSection(string.Empty);
+            var dappsCaption = new Label("dApps connected to this wallet through Phantasma Link. Revoke ends a connection; the dApp has to connect again.")
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextSecondary,
+                    fontSize = 14,
+                    unityTextAlign = TextAnchor.MiddleLeft,
+                    marginBottom = 8,
+                    whiteSpace = WhiteSpace.Normal
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(dappsCaption);
+            dappsSection.Add(dappsCaption);
+            dappsList = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Column,
+                    width = new Length(100, LengthUnit.Percent)
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(dappsList);
+            dappsSection.Add(dappsList);
+            var revokeAllButton = WalletUiCommon.CreateSecondaryButton("Revoke all", RevokeAllDappSessions, 14, 32);
+            dappsActions = WalletUiCommon.CreateButtonRow(8f, revokeAllButton);
+            dappsActions.style.marginTop = 8;
+            dappsSection.Add(dappsActions);
+            AddTabSection(DappsTabKey, "dApps", dappsSection);
+
             BuildTabsBar();
             tabContent.style.marginTop = 10;
             scroll.Add(tabContent);
-            if (EnableScrollDebugLog)
-            {
-                scroll.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => WalletUiCommon.LogScrollState("settings-content-container-geometry", scrollView, root, scrollWrapper));
-                tabContent.RegisterCallback<GeometryChangedEvent>(_ => WalletUiCommon.LogScrollState("settings-form-geometry", scrollView, root, scrollWrapper));
-            }
+            scroll.contentContainer.RegisterCallback<GeometryChangedEvent>(_ => LogScrollState("content-container-geometry"));
+            tabContent.RegisterCallback<GeometryChangedEvent>(_ => LogScrollState("form-geometry"));
 
             actionsContainer = new VisualElement
             {
@@ -600,7 +614,6 @@ namespace Poltergeist.UiToolkit.Settings
 
             HideChildrenAfterFirstField(generalSection);
             HideElement(endpointsSection);
-            HideElement(feesSection);
             HideElement(performanceSection);
             HideElement(advancedSection);
             MakeFirstFieldInline(generalSection);
@@ -764,6 +777,11 @@ namespace Poltergeist.UiToolkit.Settings
             }
 
             activeTabKey = key;
+            if (key == DappsTabKey)
+            {
+                RefreshDappsSection();
+            }
+
             foreach (var kv in tabs)
             {
                 kv.Value.style.display = kv.Key == key ? DisplayStyle.Flex : DisplayStyle.None;
@@ -800,7 +818,6 @@ namespace Poltergeist.UiToolkit.Settings
             SetDropdown(mnemonicDropdown, snapshot.MnemonicDisplayOptions, snapshot.MnemonicIndex);
             SetDropdown(passwordModeDropdown, snapshot.PasswordDisplayOptions, snapshot.PasswordModeIndex);
             SetDropdown(logLevelDropdown, snapshot.LogLevelDisplayOptions, snapshot.LogLevelIndex);
-            SetDropdown(uiThemeDropdown, snapshot.UiThemeDisplayOptions, snapshot.UiThemeIndex);
 #if UITK_DESKTOP_PREVIEW_SUPPORTED
             SetDropdown(previewDeviceDropdown, snapshot.UiPreviewDeviceDisplayOptions, snapshot.UiPreviewDeviceIndex);
 #endif
@@ -812,16 +829,13 @@ namespace Poltergeist.UiToolkit.Settings
             poaUrlField.value = snapshot.PhantasmaPoaUrl ?? string.Empty;
             nexusNameField.value = snapshot.NexusName ?? string.Empty;
 
-            feePriceField.value = snapshot.FeePriceText ?? string.Empty;
-            feeLimitField.value = snapshot.FeeLimitText ?? string.Empty;
             balanceThresholdField.value = snapshot.BalanceDisplayThresholdText ?? string.Empty;
             balancePrecisionField.value = snapshot.BalanceDisplayPrecisionText ?? string.Empty;
+            feeOfferMarginField.value = snapshot.FeeOfferMarginPercentText ?? string.Empty;
             framerateField.value = snapshot.UiFramerateText ?? string.Empty;
             uiScaleMultiplierField.value = snapshot.UiScaleMultiplierText ?? string.Empty;
             windowWidthField.value = snapshot.InitialWindowWidthText ?? string.Empty;
             windowHeightField.value = snapshot.InitialWindowHeightText ?? string.Empty;
-            scriptlessGasField.value = snapshot.ScriptlessMaxGasText ?? string.Empty;
-            scriptlessDataField.value = snapshot.ScriptlessMaxDataText ?? string.Empty;
 
             logOverwriteToggle.value = snapshot.LogOverwriteMode;
             devModeToggle.value = snapshot.DevMode;
@@ -912,22 +926,140 @@ namespace Poltergeist.UiToolkit.Settings
                 showUnstableToolsRow.style.display = devMode ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
-            if (scriptlessGasRow != null)
-            {
-                scriptlessGasRow.style.display = devMode ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-
-            if (scriptlessDataRow != null)
-            {
-                scriptlessDataRow.style.display = devMode ? DisplayStyle.Flex : DisplayStyle.None;
-            }
-
             if (devToolsSection != null)
             {
                 devToolsSection.style.display = devMode ? DisplayStyle.Flex : DisplayStyle.None;
             }
 
             UpdateUnstableToolVisibility(devMode, showUnstableTools);
+            RefreshDappsSection();
+        }
+
+        // Rebuilds the list of connected dApps from the live sessions of the Link host.
+        private void RefreshDappsSection()
+        {
+            if (dappsList == null)
+            {
+                return;
+            }
+
+            dappsList.Clear();
+            var host = LinkConnectorHost.Instance;
+            var sessions = host?.ListLiveSessions() ?? Array.Empty<LinkSessionRecord>();
+            dappsActions.style.display = sessions.Length > 0 ? DisplayStyle.Flex : DisplayStyle.None;
+            if (sessions.Length == 0)
+            {
+                var empty = new Label("No connected dApps.")
+                {
+                    style =
+                    {
+                        color = WalletUiTheme.TextSecondary,
+                        fontSize = 14,
+                        unityTextAlign = TextAnchor.MiddleLeft,
+                        marginTop = 6,
+                        marginBottom = 6
+                    }
+                };
+                WalletUiCommon.ApplyDefaultFont(empty);
+                dappsList.Add(empty);
+                return;
+            }
+
+            // A session is listed only when the host runs, so the host gives its idle limit here.
+            foreach (var session in sessions)
+            {
+                dappsList.Add(CreateDappRow(session, host.SessionIdleTimeout));
+            }
+        }
+
+        // One connected dApp, laid out like a row of the wallet manage panel: the details at the
+        // left, the action at the right.
+        private VisualElement CreateDappRow(LinkSessionRecord session, TimeSpan idleTimeout)
+        {
+            var row = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.FlexStart,
+                    flexShrink = 0,
+                    paddingTop = 8,
+                    paddingBottom = 8,
+                    paddingLeft = 10,
+                    paddingRight = 10,
+                    marginBottom = 4,
+                    backgroundColor = WalletUiTheme.CardBackground,
+                    borderBottomWidth = 1,
+                    borderBottomColor = WalletUiTheme.HeaderBorder
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(row);
+
+            var info = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Column,
+                    flexGrow = 1,
+                    flexShrink = 1,
+                    marginRight = 10
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(info);
+
+            var nameLabel = new Label(string.IsNullOrEmpty(session.Dapp) ? "(no name)" : session.Dapp)
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextPrimary,
+                    fontSize = 15,
+                    unityFontStyleAndWeight = FontStyle.Bold,
+                    unityTextAlign = TextAnchor.MiddleLeft
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(nameLabel);
+            info.Add(nameLabel);
+
+            var details = new Label(LinkSessionText.Session(session, AccountManager.Instance?.AccountNameFor(session.Address), idleTimeout))
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextSecondary,
+                    fontSize = 13,
+                    unityTextAlign = TextAnchor.MiddleLeft,
+                    whiteSpace = WhiteSpace.Normal,
+                    marginTop = 4
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(details);
+            info.Add(details);
+            row.Add(info);
+
+            row.Add(WalletUiCommon.CreateListActionButton("Revoke", () => RevokeDappSession(session.Id)));
+            return row;
+        }
+
+        private void RevokeDappSession(string sessionId)
+        {
+            LinkConnectorHost.Instance?.RevokeSession(sessionId);
+            RefreshDappsSection();
+        }
+
+        private void RevokeAllDappSessions()
+        {
+            var host = LinkConnectorHost.Instance;
+            if (host == null)
+            {
+                return;
+            }
+
+            foreach (var session in host.ListLiveSessions())
+            {
+                host.RevokeSession(session.Id);
+            }
+
+            RefreshDappsSection();
         }
 
         // Keep unstable dev tools hidden unless explicitly enabled in dev mode.
@@ -1314,10 +1446,17 @@ namespace Poltergeist.UiToolkit.Settings
                             var masterCount = VMObject.FromBytes(masterCountResult).AsNumber();
                             var masterThreshold = WalletAmountFormatter.Format(VMObject.FromBytes(masterThresholdResult).AsNumber(), 8);
 
+                            // A new network normally has no soul masters at all. Dividing by that
+                            // number threw a BigInteger exception and closed this dialog, with
+                            // nothing shown to the user.
+                            var rewardPrediction = claimMasterCount > 0
+                                ? $"{125000 / claimMasterCount} SOUL"
+                                : "n/a (no eligible SMs)";
+
                             var message = $"Phantasma staking information:\n\n" +
                                           $"All SMs: {masterCount}\n" +
                                           $"SMs eligible for next rewards distribution: {claimMasterCount}\n" +
-                                          $"SM reward prediction: {125000 / claimMasterCount} SOUL\n" +
+                                          $"SM reward prediction: {rewardPrediction}\n" +
                                           $"Next SM rewards distribution date: {masterClaimDate}\n" +
                                           $"SM threshold: {masterThreshold} SOUL\n";
 
@@ -1446,7 +1585,6 @@ namespace Poltergeist.UiToolkit.Settings
                   .Append($" sectionsH=(")
                   .Append($"gen:{(generalSection?.layout.height ?? 0f):F1},")
                   .Append($"endp:{(endpointsSection?.layout.height ?? 0f):F1},")
-                  .Append($"fees:{(feesSection?.layout.height ?? 0f):F1},")
                   .Append($"perf:{(performanceSection?.layout.height ?? 0f):F1},")
                   .Append($"adv:{(advancedSection?.layout.height ?? 0f):F1})")
                   .Append($" actionsH={(actionsContainer?.layout.height ?? 0f):F1}")
@@ -1504,10 +1642,6 @@ namespace Poltergeist.UiToolkit.Settings
         private void BuildModal(VisualElement parent)
         {
             copyPanel = WalletUiModalFactory.CreateCopyPanel(OnCopyPanelCopy, HideModal, WalletUiCommon.ApplyDefaultFont, out copyPanelTitle, out copyPanelCaption, out copyPanelValueField);
-        }
-
-        private void ApplyResponsiveLayout()
-        {
         }
 
         private Task<(PromptResult result, string input)> ShowModalAsync(string title, string caption, int minLength, int maxLength, bool allowEmpty = false, bool hasInput = true, bool showSecondary = true, string primaryText = "Confirm", bool isPassword = false, string initialValue = "", bool multiline = false)

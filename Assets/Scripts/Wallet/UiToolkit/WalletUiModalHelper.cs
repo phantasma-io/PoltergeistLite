@@ -86,7 +86,11 @@ namespace Poltergeist.UiToolkit
                 onAfterHide: onAfterHide);
         }
 
-        public static async Task<PromptResult> ShowConfirmAsync(WalletUiModalHost host, string title, string message, string confirmLabel = "Confirm", string cancelLabel = "Cancel", Action onBeforeShow = null, Action onAfterHide = null)
+        /// <param name="enterConfirms">
+        /// False keeps the Enter key from answering the question. A confirmation that costs money
+        /// when the answer is wrong sets it, so the user has to press the button.
+        /// </param>
+        public static async Task<PromptResult> ShowConfirmAsync(WalletUiModalHost host, string title, string message, string confirmLabel = "Confirm", string cancelLabel = "Cancel", Action onBeforeShow = null, Action onAfterHide = null, bool enterConfirms = true)
         {
             if (host == null)
             {
@@ -106,9 +110,112 @@ namespace Poltergeist.UiToolkit
                 secondaryLabel: string.IsNullOrWhiteSpace(cancelLabel) ? "Cancel" : cancelLabel,
                 showSecondary: true,
                 onBeforeShow: onBeforeShow,
-                onAfterHide: onAfterHide);
+                onAfterHide: onAfterHide,
+                enterConfirms: enterConfirms);
 
             return result;
+        }
+
+        /// <summary>
+        /// A confirmation with one choice to make: the text, a dropdown and the two buttons of the
+        /// plain confirmation. Returns the chosen index with Success, or -1 with Failure when the
+        /// user declined.
+        /// </summary>
+        public static Task<(PromptResult result, int index)> ShowChoiceDialogAsync(
+            WalletUiModalHost host,
+            string title,
+            string message,
+            string choiceLabel,
+            IReadOnlyList<string> options,
+            int defaultIndex,
+            string confirmLabel = "Confirm",
+            string cancelLabel = "Cancel",
+            Action onBeforeShow = null,
+            Action onAfterHide = null)
+        {
+            if (host == null)
+            {
+                return Task.FromResult((PromptResult.Failure, -1));
+            }
+
+            var tcs = new TaskCompletionSource<(PromptResult result, int index)>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var selected = defaultIndex;
+
+            void Complete(PromptResult result)
+            {
+                host.HidePanel(onAfterHide);
+                tcs.TrySetResult((result, result == PromptResult.Success ? selected : -1));
+            }
+
+            // The same window as the plain confirmation (WalletUiModalFactory.CreateModalWindow), with
+            // the choice between the text and the buttons. The text scrolls; the choice and the
+            // buttons keep their place.
+            var panel = WalletUiCommon.CreateModalPanel(540, 900);
+            panel.style.maxWidth = new Length(95, LengthUnit.Percent);
+            panel.style.maxHeight = new Length(90, LengthUnit.Percent);
+            panel.style.minHeight = 0;
+            panel.style.flexShrink = 1;
+            panel.style.flexGrow = 0;
+            panel.style.overflow = Overflow.Hidden;
+
+            var titleLabel = new Label(string.IsNullOrWhiteSpace(title) ? "Confirm" : title)
+            {
+                style =
+                {
+                    unityFontStyleAndWeight = FontStyle.Bold,
+                    fontSize = 20,
+                    color = WalletUiTheme.TextPrimary,
+                    unityTextAlign = TextAnchor.MiddleLeft,
+                    marginBottom = 8,
+                    flexShrink = 0
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(titleLabel);
+            panel.Add(titleLabel);
+
+            var text = new WalletUiFullHeightLabel(message ?? string.Empty)
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextPrimary,
+                    fontSize = 15,
+                    unityTextAlign = TextAnchor.MiddleLeft,
+                    whiteSpace = WhiteSpace.Normal,
+                    marginBottom = 10
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(text);
+            panel.Add(WalletUiCommon.CreateTextScrollView(text));
+
+            var dropdown = WalletUiFormFactory.CreateDropdown(choiceLabel, options, defaultIndex, idx => selected = idx);
+            var choiceRow = WalletUiFormFactory.CreateLabeledRow(choiceLabel, dropdown);
+            choiceRow.style.flexShrink = 0;
+            panel.Add(choiceRow);
+
+            var buttons = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.FlexEnd,
+                    marginTop = 4,
+                    flexShrink = 0
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(buttons);
+            var cancel = WalletUiCommon.CreateSecondaryButton(string.IsNullOrWhiteSpace(cancelLabel) ? "Cancel" : cancelLabel, () => Complete(PromptResult.Failure), 16, 36);
+            cancel.style.minWidth = 110;
+            var confirm = WalletUiCommon.CreateOutlineButton(string.IsNullOrWhiteSpace(confirmLabel) ? "Confirm" : confirmLabel, () => Complete(PromptResult.Success), 16, 36);
+            confirm.style.minWidth = 110;
+            confirm.style.marginLeft = 10;
+            buttons.Add(cancel);
+            buttons.Add(confirm);
+            panel.Add(buttons);
+
+            WalletUiCommon.RegisterModalKeyHandlers(panel, () => Complete(PromptResult.Success), () => Complete(PromptResult.Failure), focusPanel: true);
+            host.ShowPanel(panel, onBeforeShow);
+            return tcs.Task;
         }
 
         /// <summary>
@@ -374,6 +481,11 @@ namespace Poltergeist.UiToolkit
             destinationField.style.minWidth = 0;
             inputRow.Add(destinationField);
 
+            var scanButton = WalletUiCommon.CreateSecondaryButton("QR", null, 14, 36);
+            scanButton.style.minWidth = 56;
+            scanButton.style.marginLeft = 8;
+            inputRow.Add(scanButton);
+
             var pasteButton = WalletUiCommon.CreateSecondaryButton("Paste", null, 14, 36);
             pasteButton.style.minWidth = 90;
             pasteButton.style.marginLeft = 8;
@@ -499,6 +611,45 @@ namespace Poltergeist.UiToolkit
                 }
 
                 ApplySelection(clipboard);
+            }
+
+            // Scan a recipient address QR (e.g. another wallet's account QR) and drop it into the field.
+            // The scanner borrows the shared modal slot, so re-show this dialog when it returns a hit.
+            void OpenAddressScanner()
+            {
+                var scanner = new WalletUiQrScannerView(
+                    host,
+                    WalletUiCommon.ApplyDefaultFont,
+                    "Scan address QR",
+                    "Point the camera at a wallet address QR.",
+                    "That QR is not a valid address. Keep scanning.",
+                    DecodeAddressFromQr,
+                    scanned =>
+                    {
+                        host.ShowPanel(panel);
+                        pasteSchedule?.Pause();
+                        pasteSchedule = panel.schedule.Execute(RefreshPasteState).Every(500);
+                        ApplySelection(scanned);
+                    });
+                scanner.Open();
+            }
+
+            static string DecodeAddressFromQr(string text)
+            {
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return null;
+                }
+
+                var trimmed = text.Trim();
+                // Account QR encodes "<platform>://<address>"; accept that or a bare address.
+                var schemeIndex = trimmed.IndexOf("://", StringComparison.Ordinal);
+                if (schemeIndex >= 0)
+                {
+                    trimmed = trimmed.Substring(schemeIndex + 3).Trim();
+                }
+
+                return Address.IsValidAddress(trimmed) ? trimmed : null;
             }
 
             void Complete(PromptResult result, string value)
@@ -684,6 +835,7 @@ namespace Poltergeist.UiToolkit
             }).StartingIn(40);
 
             WalletUiCommon.RegisterModalKeyHandlers(panel, Confirm, Cancel);
+            scanButton.clicked += OpenAddressScanner;
             host.ShowPanel(panel, onBeforeShow);
             return tcs.Task;
         }
@@ -869,18 +1021,25 @@ namespace Poltergeist.UiToolkit
             maxButton.clicked += ApplyMax;
             WalletUiCommon.SetButtonEnabledVisual(maxButton, !string.IsNullOrWhiteSpace(maxValueText), WalletUiTheme.TextPrimary, WalletUiTheme.TextMuted);
 
-            amountField.RegisterValueChangedCallback(evt =>
+            // Shows whether the typed amount can be confirmed. An empty field gets no error text,
+            // because the user has typed nothing to judge yet. The confirm button stays off until
+            // the amount is valid, and Enter on an empty field still shows the reason.
+            void ShowValidation(string value)
             {
-                var trimmed = evt.newValue?.Trim() ?? string.Empty;
-                var (valid, error) = validateInput?.Invoke(trimmed) ?? (true, string.Empty);
+                var trimmed = value?.Trim() ?? string.Empty;
                 UpdateConfirmState(trimmed);
-                UpdateStatus(valid ? string.Empty : (string.IsNullOrWhiteSpace(error) ? "Enter a valid number." : error));
-            });
+                if (trimmed.Length == 0)
+                {
+                    UpdateStatus(string.Empty);
+                    return;
+                }
 
-            var initialInput = amountField.value?.Trim() ?? string.Empty;
-            UpdateConfirmState(initialInput);
-            var (initialValid, initialError) = validateInput?.Invoke(initialInput) ?? (true, string.Empty);
-            UpdateStatus(initialValid ? string.Empty : (string.IsNullOrWhiteSpace(initialError) ? "Enter a valid number." : initialError));
+                var (valid, error) = validateInput?.Invoke(trimmed) ?? (true, string.Empty);
+                UpdateStatus(valid ? string.Empty : (string.IsNullOrWhiteSpace(error) ? "Enter a valid number." : error));
+            }
+
+            amountField.RegisterValueChangedCallback(evt => ShowValidation(evt.newValue));
+            ShowValidation(amountField.value);
 
             // Keep the modal in focus from the start so keyboard shortcuts are processed even before clicking the dialog.
             panel.schedule.Execute(() =>

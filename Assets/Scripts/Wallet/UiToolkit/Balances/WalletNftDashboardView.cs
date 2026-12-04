@@ -166,7 +166,7 @@ namespace Poltergeist.UiToolkit.Balances
             this.onExit = onExit ?? throw new ArgumentNullException(nameof(onExit));
 
             transactionDialogs = new WalletUiTransactionDialogs(this.modalHost, () => AccountManager.Instance, SetStatus);
-            transactionUi = new WalletUiTransactionAdapter(authService, authUi ?? throw new ArgumentNullException(nameof(authUi)), SetStatus, SetActionsEnabled, ShowSendProgressAsync, StartConfirmationAsync);
+            transactionUi = new WalletUiTransactionAdapter(authService, authUi ?? throw new ArgumentNullException(nameof(authUi)), SetStatus, SetActionsEnabled, ShowSendProgressAsync, StartConfirmationAsync, ConfirmSendAnywayAsync);
             transactionDialogs.RegisterBlockingPanels(null, null, null, null);
             transactionOrchestrator = new WalletTransactionOrchestrator(() => AccountManager.Instance, transactionUi);
 
@@ -769,15 +769,45 @@ namespace Poltergeist.UiToolkit.Balances
             clearSelectionButton = WalletUiCommon.CreateSecondaryButton("Clear selection", () => RunSafeAsync(ClearSelectionAsync).Forget(ex => Log.WriteWarning($"{LogPrefix}Clear selection failed: {ex}")), 14, 32);
             clearSelectionButton.style.minWidth = 180;
 
-            filtersButtonRow.Add(selectAllButton);
-            filtersButtonRow.Add(invertSelectionButton);
-            filtersButtonRow.Add(clearSelectionButton);
+            // The selection buttons and the contract button sit in groups of their own, because
+            // ApplyFiltersLayout moves them around depending on the width of the screen, and it
+            // stops early when those groups are not there.
+            // A refactoring once removed these containers. The two fields were then never assigned,
+            // which is what the CS0649 warnings had been saying for a long time, and the compact
+            // layout did nothing at all.
+            filtersSelectionGroup = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    flexWrap = Wrap.Wrap,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.FlexStart
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(filtersSelectionGroup);
+            filtersSelectionGroup.Add(selectAllButton);
+            filtersSelectionGroup.Add(invertSelectionButton);
+            filtersSelectionGroup.Add(clearSelectionButton);
+            filtersButtonRow.Add(filtersSelectionGroup);
 
             contractInfoButton = WalletUiCommon.CreateSecondaryButton("Contract info", () => OpenContractInfo(), 14, 32);
             contractInfoButton.style.minWidth = 180;
             filtersButtonSpacer = new HSpacer();
             filtersButtonRow.Add(filtersButtonSpacer);
-            filtersButtonRow.Add(contractInfoButton);
+
+            filtersContractGroup = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    alignItems = Align.Center,
+                    justifyContent = Justify.FlexStart
+                }
+            };
+            WalletUiCommon.ApplyDefaultFont(filtersContractGroup);
+            filtersContractGroup.Add(contractInfoButton);
+            filtersButtonRow.Add(filtersContractGroup);
 
             panel.Add(filtersButtonRow);
             panel.RegisterCallback<GeometryChangedEvent>(_ => ApplyFiltersLayout());
@@ -979,9 +1009,9 @@ namespace Poltergeist.UiToolkit.Balances
 
             UpdateSupply(symbol);
 
-            if (ResourceManager.Instance != null)
+            if (TextureProvider.Instance != null)
             {
-                var iconTexture = ResourceManager.Instance.GetToken(symbol, AccountManager.Instance?.CurrentPlatform ?? PlatformKind.None) as Texture2D;
+                var iconTexture = TextureProvider.Instance.GetTokenIcon(symbol, AccountManager.Instance?.CurrentPlatform ?? PlatformKind.None) as Texture2D;
                 tokenIcon.image = iconTexture;
                 tokenIcon.style.display = iconTexture != null ? DisplayStyle.Flex : DisplayStyle.None;
             }
@@ -1095,7 +1125,19 @@ namespace Poltergeist.UiToolkit.Balances
             }
 
             contractInfoButton.text = isTtrs ? "Online inventory" : "Contract info";
-            sortModeDropdown.style.display = DisplayStyle.Flex;
+
+            // A collection that is only partly loaded is shown in the order the chain stores it.
+            // Sorting or filtering the part that is loaded would say nothing true about the rest,
+            // and it would not say so. The controls are therefore hidden. They come back only for a
+            // collection small enough to be loaded whole.
+            var fullyLoaded = nftSource.AreFullyLoaded(symbol);
+            var controlsDisplay = fullyLoaded ? DisplayStyle.Flex : DisplayStyle.None;
+            sortModeDropdown.style.display = controlsDisplay;
+            sortDirectionButton.style.display = controlsDisplay;
+            nameFilterField.style.display = controlsDisplay;
+            typeFilterDropdown.style.display = isTtrs && fullyLoaded ? DisplayStyle.Flex : DisplayStyle.None;
+            rarityFilterDropdown.style.display = isTtrs && fullyLoaded ? DisplayStyle.Flex : DisplayStyle.None;
+            mintedFilterDropdown.style.display = controlsDisplay;
 
             var sortChoices = BuildSortChoices(symbol, isTtrs);
             var selectedSort = GetCurrentSortIndex(symbol, sortChoices.Count);
@@ -1526,7 +1568,10 @@ namespace Poltergeist.UiToolkit.Balances
             for (var i = 0; i < token.Infusion.Length; i++)
             {
                 var symbol = token.Infusion[i].Key;
-                var amountOrId = token.Infusion[i].Value;
+                // An infused amount and an NFT id are always single values, so Text is read
+                // directly. Reading the value as a string returns null for a struct and for an
+                // array, and it gives no sign that it did.
+                var amountOrId = token.Infusion[i].Value?.Text;
 
                 if (Tokens.GetToken(symbol, platform, out var tok))
                 {
@@ -1620,11 +1665,11 @@ namespace Poltergeist.UiToolkit.Balances
             switch (kind)
             {
                 case NftMediaKind.Video:
-                    return ResourceManager.Instance?.NftVideoPlaceholder;
+                    return TextureProvider.Instance?.NftVideoPlaceholder;
                 case NftMediaKind.Audio:
-                    return ResourceManager.Instance?.NftAudioPlaceholder;
+                    return TextureProvider.Instance?.NftAudioPlaceholder;
                 default:
-                    return ResourceManager.Instance?.NftPhotoPlaceholder;
+                    return TextureProvider.Instance?.NftPhotoPlaceholder;
             }
         }
 
@@ -1684,19 +1729,10 @@ namespace Poltergeist.UiToolkit.Balances
             }
 
             var platform = accountManager.CurrentPlatform;
-            var settings = accountManager.Settings;
-            var devMode = settings?.devMode ?? false;
-            var nexusKind = settings?.nexusKind ?? NexusKind.Main_Net;
 
-            var showSend = false;
-            if (platform == PlatformKind.Phantasma && Tokens.GetToken(symbol, platform, out var token) && !string.IsNullOrEmpty(token.Flags) && token.IsTransferable())
-            {
-                var allowTransfer = token.IsFungible()
-                    || devMode
-                    || nexusKind == NexusKind.Test_Net
-                    || nexusKind == NexusKind.Dev_Net; // NFT transfers enabled on test/dev nets or dev mode; fungible transfers always allowed.
-                showSend = allowTransfer;
-            }
+            // Transfers are allowed on every nexus, and developer mode does not change that. The
+            // only condition is that the chain lets the token be transferred.
+            var showSend = platform == PlatformKind.Phantasma && Tokens.GetToken(symbol, platform, out var token) && !string.IsNullOrEmpty(token.Flags) && token.IsTransferable();
 
             SetActionButtonState(sendButton, hasSelection && showSend);
             sendButton.style.display = showSend ? DisplayStyle.Flex : DisplayStyle.None;
@@ -1758,7 +1794,7 @@ namespace Poltergeist.UiToolkit.Balances
             pendingBalanceRefreshPlatform = am.CurrentPlatform != PlatformKind.None ? am.CurrentPlatform : PlatformKind.Phantasma;
 
             // Manual refresh should also update balances so new NFT ids (recent mints) are pulled into the list.
-            am.RefreshBalances(true, pendingBalanceRefreshPlatform);
+            am.RefreshBalances(true);
         }
 
         private void RequestTokenMetadataRefresh(string symbol)
@@ -1790,7 +1826,6 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var settings = accountManager.Settings;
             var symbol = string.IsNullOrWhiteSpace(symbolOverride) ? (string.IsNullOrWhiteSpace(currentSymbol) ? context.ViewState.TokenDashboardSymbol : currentSymbol) : symbolOverride;
             var selectedIds = customIds?.Where(x => !string.IsNullOrWhiteSpace(x)).ToList() ?? nftPresenter.SelectionSnapshot().ToList();
             if (string.IsNullOrWhiteSpace(symbol) || selectedIds.Count == 0)
@@ -1812,25 +1847,13 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var nexusKind = settings?.nexusKind ?? NexusKind.Main_Net;
-            var allowTransferAction = transferToken.IsFungible()
-                || (settings?.devMode ?? false)
-                || nexusKind == NexusKind.Test_Net
-                || nexusKind == NexusKind.Dev_Net; // NFT transfers enabled on test/dev nets or dev mode; fungible transfers always allowed.
-
-            if (!allowTransferAction)
-            {
-                await ShowErrorAsync($"Transfers of {symbol} tokens are not available on this network.");
-                return;
-            }
-
             var destination = await PromptDestinationAsync(symbol);
             if (string.IsNullOrWhiteSpace(destination))
             {
                 return;
             }
 
-            var draft = nftTransferService.BuildNftTransferDraft(symbol, destination, selectedIds);
+            var draft = await nftTransferService.BuildNftTransferDraftAsync(symbol, destination, selectedIds);
             if (!draft.Success)
             {
                 await ShowErrorAsync(draft.Error);
@@ -1845,6 +1868,10 @@ namespace Poltergeist.UiToolkit.Balances
             {
                 return;
             }
+
+            // They belong to someone else now. The index the list is read from still reports them
+            // for a while, so they are taken out here instead of leaving the user to press Refresh.
+            AccountManager.Instance?.ForgetNfts(symbol, selectedIds);
 
             context.ViewState.NftScrollY = 0f;
             nftPresenter.ClearSelection();
@@ -1878,7 +1905,7 @@ namespace Poltergeist.UiToolkit.Balances
                 return;
             }
 
-            var prep = burnService.PrepareNftBurn(symbol, selectedIds);
+            var prep = await burnService.PrepareNftBurnAsync(symbol, selectedIds);
             if (!prep.Success)
             {
                 await ShowErrorAsync(prep.Error);
@@ -1898,6 +1925,9 @@ namespace Poltergeist.UiToolkit.Balances
             {
                 return;
             }
+
+            // They do not exist any more, see the note in the transfer above.
+            AccountManager.Instance?.ForgetNfts(symbol, selectedIds);
 
             context.ViewState.NftScrollY = 0f;
             nftPresenter.ClearSelection();
@@ -2033,6 +2063,13 @@ namespace Poltergeist.UiToolkit.Balances
                     break;
             }
 
+            // A collection that is loaded on demand reads its pages as the user moves through it.
+            // This call does nothing once the range is already in memory. Jumping to the last page
+            // of a very large collection loads everything up to it, one page at a time, and the
+            // grid fills in as the pages arrive.
+            var state = nftPresenter.State;
+            nftSource.RequestUpTo(currentSymbol, (state.PageNumber + 1) * state.PageSize);
+
             context.ViewState.MarkNftDirty(currentSymbol);
             RefreshView();
         }
@@ -2139,14 +2176,22 @@ namespace Poltergeist.UiToolkit.Balances
             }
         }
 
-        private Task<PromptResult> ShowSendProgressAsync(string description, int txCount)
+        private Task<PromptResult> ShowSendProgressAsync(string description, string feeSummary, int txCount)
         {
-            return transactionDialogs.ShowSendProgressAsync(description, txCount);
+            return transactionDialogs.ShowSendProgressAsync(description, feeSummary, txCount);
         }
 
         private Task<(Hash hash, TransactionResult txResult, string error)> StartConfirmationAsync(Hash hash, bool refreshBalanceAfterConfirmation)
         {
             return transactionDialogs.StartConfirmationAsync(hash, refreshBalanceAfterConfirmation);
+        }
+
+        // The send path asks this before it sends a transaction the node expects to fail. The
+        // Enter key does not answer it, so a stray keystroke cannot send the transaction.
+        private async Task<bool> ConfirmSendAnywayAsync(string warning)
+        {
+            var result = await WalletUiModalHelper.ShowConfirmAsync(modalHost, "Warning", warning, "Send anyway", "Cancel", enterConfirms: false);
+            return result == PromptResult.Success;
         }
 
         private void TxResultMessage(Hash hash, TransactionResult txResult, string error, string successMessage, string failureMessage = null)
@@ -2268,7 +2313,7 @@ namespace Poltergeist.UiToolkit.Balances
             }
             if (detailImage != null)
             {
-                detailImage.image = ResourceManager.Instance?.NftPhotoPlaceholder;
+                detailImage.image = TextureProvider.Instance?.NftPhotoPlaceholder;
             }
             ShowListMode();
         }
@@ -2324,7 +2369,7 @@ namespace Poltergeist.UiToolkit.Balances
             var trimmed = name.Trim();
             if (IsLikelyIdentifier(trimmed))
             {
-                return WalletUiCommon.AbbreviateMiddle(trimmed, 6, 6);
+                return WalletTextFormatter.AbbreviateMiddle(trimmed, 6, 6);
             }
 
             return AbbreviateLongWords(trimmed, WalletUiCommon.IsCompactWidth(root, CompactNftWidth));
@@ -2366,7 +2411,7 @@ namespace Poltergeist.UiToolkit.Balances
             {
                 if (parts[i].Length > 32)
                 {
-                    parts[i] = WalletUiCommon.AbbreviateMiddle(parts[i], 6, 6);
+                    parts[i] = WalletTextFormatter.AbbreviateMiddle(parts[i], 6, 6);
                 }
             }
 

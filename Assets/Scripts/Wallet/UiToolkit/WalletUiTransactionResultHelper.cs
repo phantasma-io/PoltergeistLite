@@ -15,6 +15,11 @@ namespace Poltergeist.UiToolkit
     {
         internal const string PendingNotice = "The transaction has successfully completed, but it may take up to 30 seconds until the change is reflected in your wallet balance";
 
+        // The answer of the View button. No other way to close the window gives it. Close gives
+        // Success. Escape, another prompt and a panel shown in its place give Failure. So the
+        // explorer opens only when the user asks for it.
+        private const PromptResult ViewPressed = PromptResult.Custom_1;
+
         internal static string CombineWithPendingNotice(string message)
         {
             if (string.IsNullOrWhiteSpace(message))
@@ -128,9 +133,9 @@ namespace Poltergeist.UiToolkit
                 secondaryLabel: string.IsNullOrEmpty(explorerUrl) ? "Cancel" : "View",
                 showSecondary: !string.IsNullOrEmpty(explorerUrl),
                 successResult: PromptResult.Success,
-                cancelResult: PromptResult.Failure);
+                cancelResult: ViewPressed);
 
-            if (result == PromptResult.Failure && !string.IsNullOrEmpty(explorerUrl))
+            if (result == ViewPressed && !string.IsNullOrEmpty(explorerUrl))
             {
                 Application.OpenURL(explorerUrl);
             }
@@ -165,8 +170,6 @@ namespace Poltergeist.UiToolkit
             sb.AppendLine($"  Wallet version: {Application.version} built on: {Info.Instance.BuildTime} UTC");
             sb.AppendLine($"  Nexus: {settings.nexusName}");
             sb.AppendLine($"  RPC: {settings.phantasmaRPCURL}");
-            sb.AppendLine($"  Fee price: {settings.feePrice}");
-            sb.AppendLine($"  Fee limit: {settings.feeLimit}");
 
             if (settings.devMode)
             {

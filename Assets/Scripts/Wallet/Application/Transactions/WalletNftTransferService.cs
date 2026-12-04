@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
+using System.Threading.Tasks;
 using PhantasmaPhoenix.Cryptography;
 using PhantasmaPhoenix.Protocol;
+using PhantasmaPhoenix.Protocol.Carbon;
+using PhantasmaPhoenix.Protocol.Carbon.Blockchain;
 using Poltergeist;
 
 namespace Poltergeist.Wallet
@@ -24,7 +27,68 @@ namespace Poltergeist.Wallet
             _feeRequirement = feeRequirement ?? throw new ArgumentNullException(nameof(feeRequirement));
         }
 
-        public WalletTransactionDraftResult BuildNftTransferDraft(string symbol, string destinationAddress, IEnumerable<string> nftIds)
+        /// <summary>
+        /// Builds the transfer as one native Carbon message: a single instance in a Single message,
+        /// several in a Multi one. Returns the draft and the price the planner worked out.
+        /// </summary>
+        /// <remarks>
+        /// The planner prices this shape with the chain's own formula, per instance, so the number
+        /// shown to the user is what the chain settles. A script cannot be priced that way, because
+        /// no formula says what a script will do, and its price has to be budgeted instead.
+        /// </remarks>
+        private async Task<WalletTransactionDraftResult> BuildScriptlessTransferDraftAsync(string symbol,
+            IReadOnlyList<string> ids, Address source, Address destination, AccountManager accountManager)
+        {
+            try
+            {
+                if (!_nftBuilder.TryResolveInstances(symbol, ids, accountManager, out var tokenCarbonId, out var instanceIds, out var resolveError))
+                {
+                    return WalletTransactionDraftResult.Fail(resolveError);
+                }
+
+                var to = new Bytes32(destination.GetPublicKey());
+                var tx = new TxMsg
+                {
+                    gasFrom = new Bytes32(source.GetPublicKey()),
+                    payload = new SmallString(accountManager.WalletIdentifier)
+                };
+
+                if (instanceIds.Length == 1)
+                {
+                    tx.type = TxTypes.TransferNonFungible_Single;
+                    tx.msg = new TxMsgTransferNonFungible_Single
+                    {
+                        to = to,
+                        tokenId = tokenCarbonId,
+                        instanceId = instanceIds[0]
+                    };
+                }
+                else
+                {
+                    tx.type = TxTypes.TransferNonFungible_Multi;
+                    tx.msg = new TxMsgTransferNonFungible_Multi
+                    {
+                        to = to,
+                        tokenId = tokenCarbonId,
+                        instanceIds = instanceIds
+                    };
+                }
+
+                var fee = await accountManager.CarbonFeeEstimator.EstimateCarbonAsync(tx);
+                tx.maxGas = fee.MaxGas;
+                tx.maxData = fee.MaxData;
+
+                var description = _nftBuilder.BuildTransferDescription(symbol, destination, ids);
+                var plan = WalletTransactionDraft.ForCarbon(description, tx, DomainSettings.RootChainName, fee);
+                return WalletTransactionDraftResult.CreateSuccess(plan, ids.Count);
+            }
+            catch (Exception e)
+            {
+                return WalletTransactionDraftResult.Fail($"Failed to build NFT transfer transaction.\n{e.Message}");
+            }
+        }
+
+        public async Task<WalletTransactionDraftResult> BuildNftTransferDraftAsync(string symbol, string destinationAddress, IEnumerable<string> nftIds)
         {
             var accountManager = _accountProvider();
             if (accountManager == null)
@@ -75,18 +139,62 @@ namespace Poltergeist.Wallet
                 return WalletTransactionDraftResult.Fail("No NFTs selected for transfer.");
             }
 
-            var feeDecimals = Tokens.GetTokenDecimals(DomainSettings.FuelTokenSymbol, accountManager.CurrentPlatform);
-            var minFee = WalletAmountParser.FromDecimal(0.1m, feeDecimals);
-            var feeCheck = EnsureKcal(accountManager, minFee);
-            if (!feeCheck.Success)
+            // The check for fuel happens after the estimate, once the real gas offer is known. See
+            // WalletFeeRequirement.DescribeMissingFuel.
+            // It matters most here. An NFT transfer split into several transactions offers the sum
+            // of all their ceilings, and no fixed threshold could say that number.
+
+            // The wallet sends the transfer as a native message, which the chain prices by its own
+            // formula, so the fee is known exactly before anything is signed. The VM script is the
+            // other shape the chain accepts, and the user chooses it in the developer settings.
+            // Both shapes move the same NFTs.
+            if (!accountManager.Settings.useVmTransactions)
             {
-                return feeCheck;
+                var scriptless = await BuildScriptlessTransferDraftAsync(symbol, ids, source, destination, accountManager);
+                if (!scriptless.Success)
+                {
+                    return scriptless;
+                }
+
+                var scriptlessFuelError = _feeRequirement.DescribeMissingFuel(scriptless.Draft.Fee);
+                if (scriptlessFuelError != null)
+                {
+                    return WalletTransactionDraftResult.Fail(scriptlessFuelError);
+                }
+
+                return scriptless;
             }
 
             try
             {
-                var scripts = _nftBuilder.BuildTransferScripts(symbol, source, destination, ids, out var description);
-                var plan = WalletTransactionDraft.ForScripts(description, scripts, DomainSettings.RootChainName, accountManager.Settings.feePrice, accountManager.Settings.feeLimit, ProofOfWork.None);
+                // Each group becomes its own transaction, so each one is priced against its own
+                // size. They do not share a single estimate. The draft then shows the total the
+                // user pays across all of them.
+                // The ceiling of a group comes from the node. What the wallet states itself is the
+                // storage: every item moves one lookup row, and one more row is counted for a
+                // balance row the recipient may not have yet.
+                var groups = await _nftBuilder.PriceInGroupsAsync(ids,
+                    chunk => accountManager.ScriptFeeEstimator.BuildScriptWithGasAsync(
+                        accountManager.Settings.nexusName,
+                        DomainSettings.RootChainName,
+                        null,
+                        source.GetPublicKey(),
+                        (gasPrice, gasLimit) => _nftBuilder.BuildTransferScript(symbol, source, destination, chunk, gasPrice, gasLimit),
+                        parameters: WalletScriptFeeEstimator.ForScriptStorage((uint)(chunk.Count + 1)),
+                        operationCount: chunk.Count),
+                    priced => priced.Estimate.IsRefusedAsTooHeavy);
+
+                var scripts = groups.Select(group => group.Script).ToList();
+                var totalFee = WalletFeeEstimate.Aggregate(groups.Select(group => group.Estimate).ToList());
+
+                var fuelError = _feeRequirement.DescribeMissingFuel(totalFee);
+                if (fuelError != null)
+                {
+                    return WalletTransactionDraftResult.Fail(fuelError);
+                }
+
+                var description = _nftBuilder.BuildTransferDescription(symbol, destination, ids);
+                var plan = WalletTransactionDraft.ForScripts(description, scripts, DomainSettings.RootChainName, totalFee, ProofOfWork.None);
                 return WalletTransactionDraftResult.CreateSuccess(plan, ids.Count);
             }
             catch (Exception e)
@@ -95,17 +203,5 @@ namespace Poltergeist.Wallet
             }
         }
 
-        private WalletTransactionDraftResult EnsureKcal(AccountManager accountManager, BigInteger minAmount)
-        {
-            var result = WalletTransactionDraftResult.CreateSuccess(null);
-            _feeRequirement.EnsureKcal(minAmount, (feeResult, error) =>
-            {
-                if (feeResult != PromptResult.Success)
-                {
-                    result = WalletTransactionDraftResult.Fail(string.IsNullOrEmpty(error) ? "KCAL is required to make transactions!" : error);
-                }
-            });
-            return result;
-        }
     }
 }

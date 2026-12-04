@@ -6,6 +6,7 @@
         "PhantasmaPhoenix.InteropChains.Legacy.dll",
         "PhantasmaPhoenix.Protocol.Carbon.dll",
         "PhantasmaPhoenix.Protocol.dll",
+        "PhantasmaPhoenix.RPC.dll",
         "PhantasmaPhoenix.VM.dll"
     ],
     "optionalUnityReferences": [

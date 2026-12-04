@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
 using PhantasmaPhoenix.Core;
-using PhantasmaPhoenix.RPC.Models;
 
 namespace Poltergeist
 {
@@ -13,12 +12,6 @@ namespace Poltergeist
         public Balance[] balances;
         public AccountFlags flags;
         public Timestamp stakeTime;
-
-        public ArchiveResult[] archives;
-        public string avatarData;
-        public uint availableStorage;
-        public uint usedStorage;
-        public uint totalStorage => availableStorage + usedStorage;
 
         public Dictionary<string, string> dappTokens = new Dictionary<string, string>();
 

@@ -18,6 +18,15 @@ namespace Poltergeist.UiToolkit
         {
             var window = WalletUiCommon.CreateModalPanel(540, 900);
             window.style.maxWidth = new Length(95, LengthUnit.Percent);
+            // The caption of this window carries the whole transaction description, including the
+            // fee and any warning, and those lines sit at its end. Without a cap the window grew
+            // past the screen and pushed them out of sight, so the user answered without seeing
+            // them.
+            window.style.maxHeight = new Length(90, LengthUnit.Percent);
+            window.style.minHeight = 0;
+            window.style.flexShrink = 1;
+            window.style.flexGrow = 0;
+            window.style.overflow = Overflow.Hidden;
 
             title = new Label("Input")
             {
@@ -27,13 +36,14 @@ namespace Poltergeist.UiToolkit
                     fontSize = 20,
                     color = WalletUiTheme.TextPrimary,
                     unityTextAlign = TextAnchor.MiddleLeft,
-                    marginBottom = 8
+                    marginBottom = 8,
+                    flexShrink = 0
                 }
             };
             applyDefaultFont?.Invoke(title);
             window.Add(title);
 
-            caption = new Label(string.Empty)
+            var captionText = new WalletUiFullHeightLabel(string.Empty)
             {
                 style =
                 {
@@ -44,8 +54,12 @@ namespace Poltergeist.UiToolkit
                     marginBottom = 10
                 }
             };
-            applyDefaultFont?.Invoke(caption);
-            window.Add(caption);
+            applyDefaultFont?.Invoke(captionText);
+            caption = captionText;
+
+            // The caption scrolls. Everything below it, which is the input and the buttons, keeps
+            // its place.
+            window.Add(WalletUiCommon.CreateTextScrollView(captionText));
 
             input = new TextField
             {
@@ -54,6 +68,7 @@ namespace Poltergeist.UiToolkit
                 maskChar = '*',
             };
             WalletUiCommon.StyleModalInput(input, false, 40);
+            input.style.flexShrink = 0;
             window.Add(input);
 
             var modalButtons = new VisualElement
@@ -63,7 +78,8 @@ namespace Poltergeist.UiToolkit
                     flexDirection = FlexDirection.Row,
                     alignItems = Align.Center,
                     justifyContent = Justify.FlexEnd,
-                    marginTop = 4
+                    marginTop = 4,
+                    flexShrink = 0
                 }
             };
             applyDefaultFont?.Invoke(modalButtons);
@@ -267,6 +283,107 @@ namespace Poltergeist.UiToolkit
             var okBtn = WalletUiCommon.CreateOutlineButton("OK", onOk, 16, 36);
             okBtn.style.minWidth = 110;
             buttons.Add(okBtn);
+            panel.Add(buttons);
+
+            return panel;
+        }
+
+        public static VisualElement CreateQrScannerPanel(string titleText, string hintText, Action onCancel, Action<VisualElement> applyDefaultFont, bool withPasteButton, out Image preview, out Label status, out Button pasteButton)
+        {
+            var panel = WalletUiCommon.CreateModalPanel(460, 460);
+            // Fit narrow (mobile) screens: responsive width capped on desktop so the dialog does
+            // not run past the screen edge.
+            panel.style.width = new Length(100, LengthUnit.Percent);
+            panel.style.maxWidth = 460;
+            panel.style.display = DisplayStyle.None;
+
+            var title = new Label(string.IsNullOrWhiteSpace(titleText) ? "Scan QR" : titleText)
+            {
+                style =
+                {
+                    unityFontStyleAndWeight = FontStyle.Bold,
+                    fontSize = 20,
+                    color = WalletUiTheme.TextPrimary,
+                    marginBottom = 10,
+                    unityTextAlign = TextAnchor.MiddleLeft
+                }
+            };
+            applyDefaultFont?.Invoke(title);
+            panel.Add(title);
+
+            // The live preview is rotated to correct the camera orientation. A fixed-size box with
+            // clipped overflow keeps the rotated feed within its bounds so it cannot paint over the
+            // title or the buttons.
+            var previewBox = new VisualElement
+            {
+                style =
+                {
+                    width = new Length(100, LengthUnit.Percent),
+                    maxWidth = 300,
+                    height = 300,
+                    alignSelf = Align.Center,
+                    marginBottom = 12,
+                    overflow = Overflow.Hidden,
+                    backgroundColor = Color.black,
+                    borderTopLeftRadius = WalletUiTheme.RadiusMedium,
+                    borderTopRightRadius = WalletUiTheme.RadiusMedium,
+                    borderBottomLeftRadius = WalletUiTheme.RadiusMedium,
+                    borderBottomRightRadius = WalletUiTheme.RadiusMedium
+                }
+            };
+            preview = new Image
+            {
+                scaleMode = ScaleMode.ScaleToFit,
+                style =
+                {
+                    width = new Length(100, LengthUnit.Percent),
+                    height = new Length(100, LengthUnit.Percent),
+                    backgroundColor = Color.black,
+                    // Stay hidden until the orientation is applied so the user never sees the
+                    // preview snap from raw to corrected (the box shows black until then).
+                    visibility = Visibility.Hidden
+                }
+            };
+            previewBox.Add(preview);
+            panel.Add(previewBox);
+
+            status = new Label(string.IsNullOrWhiteSpace(hintText) ? "Point the camera at the QR code." : hintText)
+            {
+                style =
+                {
+                    color = WalletUiTheme.TextSecondary,
+                    fontSize = 15,
+                    unityTextAlign = TextAnchor.MiddleCenter,
+                    whiteSpace = WhiteSpace.Normal,
+                    marginBottom = 12
+                }
+            };
+            applyDefaultFont?.Invoke(status);
+            panel.Add(status);
+
+            var buttons = new VisualElement
+            {
+                style =
+                {
+                    flexDirection = FlexDirection.Row,
+                    justifyContent = Justify.Center
+                }
+            };
+            // Optional Paste button, LEFT of Cancel, shown only when the caller asks for it. Created
+            // disabled and handler-less - the scanner view enables it and wires the click ONLY while
+            // the clipboard holds content that scanner accepts. Callers with their own paste UI omit it.
+            pasteButton = null;
+            if (withPasteButton)
+            {
+                pasteButton = WalletUiCommon.CreateSecondaryButton("Paste", null, 16, 36);
+                pasteButton.style.minWidth = 110;
+                pasteButton.style.marginRight = 8;
+                buttons.Add(pasteButton);
+            }
+
+            var cancelBtn = WalletUiCommon.CreateSecondaryButton("Cancel", onCancel, 16, 36);
+            cancelBtn.style.minWidth = 110;
+            buttons.Add(cancelBtn);
             panel.Add(buttons);
 
             return panel;

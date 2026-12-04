@@ -4,6 +4,10 @@
     xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.Phantasma.PoltergeistWallet"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- Phantasma Link v5 cross-device QR pairing: scan the dApp pairing-URI QR. Unity adds the
+         CAMERA permission itself, because the scanner uses WebCamTexture. The camera is not
+         required, so a device without one can still install the wallet. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application>
         <activity android:name="com.phantasma.poltergeistmodule.MainActivity"
                   android:theme="@style/UnityThemeSelector">
@@ -15,6 +19,24 @@
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <!-- Phantasma Link v5 deeplinks (spec §19): pairing and sealed request URLs. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="phantasma"/>
+            </intent-filter>
+            <!-- Phantasma Link v5 universal links (spec §19): the domain-verified primary
+                 channel (a sym pairing key may only ride a verified link, never the raw
+                 scheme). Verification needs assetlinks.json live on link.phantasma.info;
+                 until then this filter stays pending and the scheme path above keeps
+                 working. Only /v5 paths are claimed. -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
+                <data android:scheme="https" android:host="link.phantasma.info" android:pathPrefix="/v5"/>
             </intent-filter>
             <meta-data android:name="unityplayer.UnityActivity" android:value="true" />
         </activity>

@@ -128,7 +128,10 @@ namespace Phantasma.Tests
 
             Assert.AreEqual("Image", GetEnumName(media, "Kind"));
             Assert.AreEqual("https://cdn.example.com/poster.png", GetStringProperty(media, "Source"));
-            Assert.IsFalse(GetBoolProperty(media, "CanOpenExternally"));
+            // Since the change to the button that opens media, any http or https media the wallet
+            // resolves can be opened outside it. Only images carried inline as data stay inside the
+            // wallet.
+            Assert.IsTrue(GetBoolProperty(media, "CanOpenExternally"));
         }
     }
 }
